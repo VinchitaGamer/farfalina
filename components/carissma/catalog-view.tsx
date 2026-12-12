@@ -5,6 +5,7 @@ import {
   Search,
   Plus,
   ShoppingCart,
+  ShoppingBag,
   Tag,
   Check,
   RefreshCw,
@@ -21,7 +22,8 @@ import {
   deleteDressAction,
   createRentalBookingAction,
   deleteRentalBookingAction,
-  getCarissmaConfigAction
+  getCarissmaConfigAction,
+  sellDressAction
 } from "@/app/actions/carissma";
 import RentalContractModal, { RentalContractBooking } from "./rental-contract-modal";
 import { formatCurrency, getBoliviaDateStr } from "@/lib/utils";
@@ -35,11 +37,13 @@ interface DressItem {
   category?: string | null;
   imageUrl?: string | null;
   baseRentalPrice: number;
+  salePrice?: number | null;
+  useDynamicPricing?: boolean;
   acquisitionCost: number;
   requiredGuarantee: number;
   color: string;
   condition: string;
-  status: "Disponible" | "Reservado" | "En Uso" | "En Lavandería";
+  status: "Disponible" | "Reservado" | "En Uso" | "En Lavandería" | "Vendido";
   timesUsed: number;
 }
 
@@ -62,8 +66,20 @@ export default function CatalogView() {
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [editingDress, setEditingDress] = useState<DressItem | null>(null);
   const [editPriceStr, setEditPriceStr] = useState<string>("");
+  const [editSalePriceStr, setEditSalePriceStr] = useState<string>("");
+  const [editUseDynamicPricing, setEditUseDynamicPricing] = useState<boolean>(true);
   const [editGuaranteeStr, setEditGuaranteeStr] = useState<string>("");
   const [editAcqCostStr, setEditAcqCostStr] = useState<string>("");
+  const [showSoldDresses, setShowSoldDresses] = useState<boolean>(false);
+
+  // Direct Sale Modal
+  const [sellingDress, setSellingDress] = useState<DressItem | null>(null);
+  const [salePriceInput, setSalePriceInput] = useState<string>("");
+  const [saleClientName, setSaleClientName] = useState<string>("");
+  const [saleClientPhone, setSaleClientPhone] = useState<string>("");
+  const [salePaymentMethod, setSalePaymentMethod] = useState<"Efectivo" | "QR" | "Tarjeta">("Efectivo");
+  const [saleNotes, setSaleNotes] = useState<string>("");
+  const [isProcessingDirectSale, setIsProcessingDirectSale] = useState<boolean>(false);
 
   // Checkout Modal
   const [checkoutModalOpen, setCheckoutModalOpen] = useState(false);
@@ -90,6 +106,7 @@ export default function CatalogView() {
   const [newSize, setNewSize] = useState<"XS" | "S" | "M" | "L" | "XL">("M");
   const [newColor, setNewColor] = useState("");
   const [newBasePrice, setNewBasePrice] = useState<number | string>(450);
+  const [newSalePrice, setNewSalePrice] = useState<number | string>("");
   const [newAcqCost, setNewAcqCost] = useState<number | string>(1200);
   const [newGuarantee, setNewGuarantee] = useState<number | string>(500);
   const [newImageUrl, setNewImageUrl] = useState("");
@@ -98,11 +115,18 @@ export default function CatalogView() {
     loadCatalog();
   }, []);
 
-  const computeSuggestedPrice = (dress: DressItem) => {
-    const base = dress.baseRentalPrice || 450;
+  const computeDepreciatedPrice = (basePrice: number, timesUsed: number) => {
+    const base = basePrice || 450;
     const maxDiscount = (100 - minFloorPercent) / 100;
-    const dep = Math.min(maxDiscount, ((dress.timesUsed || 0) * decayRate) / 100);
+    const dep = Math.min(maxDiscount, ((timesUsed || 0) * decayRate) / 100);
     return Math.round(Math.max(base * (minFloorPercent / 100), base * (1 - dep)));
+  };
+
+  const computeSuggestedPrice = (dress: DressItem) => {
+    if (dress.useDynamicPricing === false || (dress.timesUsed || 0) === 0) {
+      return Math.round(dress.baseRentalPrice || 450);
+    }
+    return computeDepreciatedPrice(dress.baseRentalPrice || 450, dress.timesUsed || 0);
   };
 
   const loadCatalog = async () => {
@@ -139,6 +163,7 @@ export default function CatalogView() {
       size: newSize,
       color: newColor.trim(),
       baseRentalPrice: Number(newBasePrice),
+      salePrice: Number(newSalePrice) > 0 ? Number(newSalePrice) : null,
       acquisitionCost: Number(newAcqCost),
       requiredGuarantee: Number(newGuarantee),
       imageUrl: newImageUrl.trim() || undefined,
@@ -167,6 +192,8 @@ export default function CatalogView() {
       color: editingDress.color.trim(),
       condition: (editingDress.condition as "Excelente" | "Bueno" | "Requiere Mantenimiento") || "Excelente",
       baseRentalPrice: Number(editPriceStr) || editingDress.baseRentalPrice,
+      salePrice: editSalePriceStr.trim() === "" ? null : Number(editSalePriceStr),
+      useDynamicPricing: editUseDynamicPricing,
       acquisitionCost: Number(editAcqCostStr) || editingDress.acquisitionCost,
       requiredGuarantee: editGuaranteeStr === "" ? 0 : Number(editGuaranteeStr),
       imageUrl: editingDress.imageUrl?.trim() || null,
@@ -201,12 +228,63 @@ export default function CatalogView() {
     setNewSize("M");
     setNewColor("");
     setNewBasePrice(450);
+    setNewSalePrice("");
     setNewAcqCost(1200);
     setNewGuarantee(500);
     setNewImageUrl("");
   };
 
+  const openSellModal = (dress: DressItem) => {
+    if (dress.status === "Vendido") {
+      toast.info("Esta prenda ya figura como vendida");
+      return;
+    }
+    setSellingDress(dress);
+    const defaultSale =
+      dress.salePrice && dress.salePrice > 0
+        ? dress.salePrice
+        : Math.round(Math.max(dress.acquisitionCost || 0, (dress.baseRentalPrice || 450) * 3));
+    setSalePriceInput(String(defaultSale));
+    setSaleClientName("");
+    setSaleClientPhone("");
+    setSalePaymentMethod("Efectivo");
+    setSaleNotes("");
+  };
+
+  const handleConfirmSale = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sellingDress || isProcessingDirectSale) return;
+    const priceNum = Number(salePriceInput);
+    if (!priceNum || priceNum <= 0) {
+      toast.error("Ingresa un precio de venta válido mayor a 0 Bs");
+      return;
+    }
+    setIsProcessingDirectSale(true);
+    const res = await sellDressAction({
+      dressId: sellingDress.id,
+      salePrice: priceNum,
+      clientName: saleClientName.trim() || "Clienta Mostrador",
+      clientPhone: saleClientPhone.trim() || undefined,
+      paymentMethod: salePaymentMethod,
+      notes: saleNotes.trim() || undefined,
+    });
+    setIsProcessingDirectSale(false);
+
+    if (res.success) {
+      toast.success(`Venta registrada: "${sellingDress.name}" marcada como Vendida`);
+      setCart((prev) => prev.filter((c) => c.dress.id !== sellingDress.id));
+      setSellingDress(null);
+      loadCatalog();
+    } else {
+      toast.error(res.error || "Error al registrar la venta");
+    }
+  };
+
   const addToCart = (dress: DressItem) => {
+    if (dress.status === "Vendido") {
+      toast.error(`El vestido "${dress.name}" ya fue vendido`);
+      return;
+    }
     if (dress.condition === "Requiere Mantenimiento") {
       toast.error(`El vestido "${dress.name}" se encuentra en mantenimiento`);
       return;
@@ -294,7 +372,10 @@ export default function CatalogView() {
     setIsProcessing(false);
   };
 
+  const soldCount = dresses.filter((d) => d.status === "Vendido").length;
   const filteredDresses = dresses.filter((d) => {
+    if (!showSoldDresses && d.status === "Vendido") return false;
+    if (showSoldDresses && d.status !== "Vendido") return false;
     const matchesCat = selectedCategory === "Todos" || d.category === selectedCategory;
     const matchesSize = selectedSize === "Todos" || d.size === selectedSize;
     const matchesSearch =
@@ -372,24 +453,37 @@ export default function CatalogView() {
           </div>
         </div>
 
-        {/* Size Filters */}
-        <div className="flex items-center gap-2 pt-2 border-t border-warm-100 text-xs overflow-x-auto pb-1">
-          <span className="font-bold text-warm-600 flex items-center gap-1 whitespace-nowrap">
-            <Tag className="h-3.5 w-3.5 text-amberGold-600" /> Talla:
-          </span>
-          {SIZES.map((sz) => (
-            <button
-              key={sz}
-              onClick={() => setSelectedSize(sz)}
-              className={`px-3.5 py-2 min-h-[44px] sm:min-h-[36px] min-w-[44px] rounded-xl text-xs font-bold transition-colors touch-manipulation active:scale-95 ${
-                selectedSize === sz
-                  ? "bg-amberGold-100 text-amberGold-900 border border-amberGold-300 font-extrabold shadow-sm"
-                  : "bg-warm-50 text-warm-600 hover:bg-warm-100"
-              }`}
-            >
-              {sz}
-            </button>
-          ))}
+        {/* Size Filters & Sold Toggle */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-warm-100 text-xs">
+          <div className="flex items-center gap-2 overflow-x-auto pb-1">
+            <span className="font-bold text-warm-600 flex items-center gap-1 whitespace-nowrap">
+              <Tag className="h-3.5 w-3.5 text-amberGold-600" /> Talla:
+            </span>
+            {SIZES.map((sz) => (
+              <button
+                key={sz}
+                onClick={() => setSelectedSize(sz)}
+                className={`px-3.5 py-2 min-h-[44px] sm:min-h-[36px] min-w-[44px] rounded-xl text-xs font-bold transition-colors touch-manipulation active:scale-95 ${
+                  selectedSize === sz
+                    ? "bg-amberGold-100 text-amberGold-900 border border-amberGold-300 font-extrabold shadow-sm"
+                    : "bg-warm-50 text-warm-600 hover:bg-warm-100"
+                }`}
+              >
+                {sz}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowSoldDresses((prev) => !prev)}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
+              showSoldDresses
+                ? "bg-rose-600 text-white border-rose-700"
+                : "bg-warm-50 text-warm-700 border-warm-200 hover:bg-warm-100"
+            }`}
+          >
+            {showSoldDresses ? `Viendo Vendidos (${soldCount})` : `Ver Vendidos (${soldCount})`}
+          </button>
         </div>
       </div>
 
@@ -428,6 +522,8 @@ export default function CatalogView() {
                     <img
                       src={dress.imageUrl}
                       alt={dress.name}
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />
                   ) : (
@@ -452,6 +548,8 @@ export default function CatalogView() {
                     className={`absolute top-2.5 right-2.5 px-2 py-0.5 text-[10px] font-bold rounded-md shadow-sm ${
                       dress.status === "Disponible"
                         ? "bg-emerald-600 text-white"
+                        : dress.status === "Vendido"
+                        ? "bg-rose-700 text-white"
                         : dress.status === "Reservado"
                         ? "bg-amber-500 text-white"
                         : dress.status === "En Uso"
@@ -471,12 +569,27 @@ export default function CatalogView() {
                   </div>
 
                   <div className="p-2 bg-warm-50 rounded-xl text-xs space-y-1 border border-warm-100">
-                    <div className="flex justify-between items-center">
+                    <div className="flex justify-between items-center gap-1">
                       <span className="text-warm-500 text-[11px]">Tarifa Renta:</span>
-                      <span className="font-bold text-amberGold-800 text-sm">
-                        {formatCurrency(computeSuggestedPrice(dress))}
-                      </span>
+                      <div className="text-right">
+                        <span className="font-bold text-amberGold-800 text-sm">
+                          {formatCurrency(computeSuggestedPrice(dress))}
+                        </span>
+                        {dress.useDynamicPricing !== false &&
+                          (dress.timesUsed || 0) > 0 &&
+                          computeSuggestedPrice(dress) !== Math.round(dress.baseRentalPrice) && (
+                            <span className="block text-[9px] text-warm-400">
+                              Base {formatCurrency(dress.baseRentalPrice)} (-{Math.round((1 - computeSuggestedPrice(dress) / dress.baseRentalPrice) * 100)}%)
+                            </span>
+                          )}
+                      </div>
                     </div>
+                    {dress.salePrice && dress.salePrice > 0 ? (
+                      <div className="flex justify-between items-center text-[10px] text-warm-600">
+                        <span>Precio Venta:</span>
+                        <span className="font-bold text-warm-900">{formatCurrency(dress.salePrice)}</span>
+                      </div>
+                    ) : null}
                     <div className="flex justify-between items-center text-[10px] text-warm-500">
                       <span>Garantía en Custodia:</span>
                       <span className="font-bold text-emerald-700">{formatCurrency(dress.requiredGuarantee ?? 500)}</span>
@@ -495,11 +608,13 @@ export default function CatalogView() {
                   onClick={() => {
                     setEditingDress(dress);
                     setEditPriceStr(String(dress.baseRentalPrice ?? 450));
+                    setEditSalePriceStr(dress.salePrice && dress.salePrice > 0 ? String(dress.salePrice) : "");
+                    setEditUseDynamicPricing(dress.useDynamicPricing !== false);
                     setEditGuaranteeStr(String(dress.requiredGuarantee ?? 500));
                     setEditAcqCostStr(String(dress.acquisitionCost ?? 1200));
                     setIsEditModalOpen(true);
                   }}
-                  className="min-h-[44px] min-w-[44px] flex items-center justify-center p-2 bg-warm-100 hover:bg-warm-200 text-warm-700 rounded-xl transition-colors touch-manipulation active:scale-95"
+                  className="min-h-[44px] min-w-[40px] flex items-center justify-center p-2 bg-warm-100 hover:bg-warm-200 text-warm-700 rounded-xl transition-colors touch-manipulation active:scale-95"
                   title="Editar prenda"
                   aria-label="Editar prenda"
                 >
@@ -507,20 +622,38 @@ export default function CatalogView() {
                 </button>
                 <button
                   onClick={() => handleDeleteDress(dress.id, dress.name)}
-                  className="min-h-[44px] min-w-[44px] flex items-center justify-center p-2 bg-warm-100 hover:bg-rose-100 text-warm-500 hover:text-rose-700 rounded-xl transition-colors touch-manipulation active:scale-95"
+                  className="min-h-[44px] min-w-[40px] flex items-center justify-center p-2 bg-warm-100 hover:bg-rose-100 text-warm-500 hover:text-rose-700 rounded-xl transition-colors touch-manipulation active:scale-95"
                   title="Eliminar prenda"
                   aria-label="Eliminar prenda"
                 >
                   <Trash2 className="h-4 w-4" />
                 </button>
-                <button
-                  onClick={() => addToCart(dress)}
-                  disabled={dress.condition === "Requiere Mantenimiento"}
-                  className="flex-1 min-h-[44px] py-2 px-3 bg-amberGold-600 hover:bg-amberGold-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-all shadow-warm flex items-center justify-center gap-1.5 touch-manipulation active:scale-98"
-                >
-                  <ShoppingCart className="h-4 w-4" />
-                  <span>{dress.status === "Disponible" ? "Alquilar" : "Reservar Fecha"}</span>
-                </button>
+                {dress.status === "Vendido" ? (
+                  <span className="flex-1 min-h-[44px] py-2 px-3 bg-rose-50 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold flex items-center justify-center">
+                    Prenda Vendida
+                  </span>
+                ) : (
+                  <>
+                    <button
+                      onClick={() => addToCart(dress)}
+                      disabled={dress.condition === "Requiere Mantenimiento"}
+                      className="flex-1 min-h-[44px] py-2 px-2.5 bg-amberGold-600 hover:bg-amberGold-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-all shadow-warm flex items-center justify-center gap-1 touch-manipulation active:scale-98"
+                    >
+                      <ShoppingCart className="h-3.5 w-3.5 shrink-0" />
+                      <span>{dress.status === "Disponible" ? "Alquilar" : "Reservar"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openSellModal(dress)}
+                      disabled={dress.status === "En Uso"}
+                      className="min-h-[44px] py-2 px-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1 touch-manipulation active:scale-98"
+                      title="Registrar venta definitiva de esta prenda"
+                    >
+                      <ShoppingBag className="h-3.5 w-3.5 shrink-0" />
+                      <span>Vender</span>
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           ))}
@@ -573,7 +706,7 @@ export default function CatalogView() {
                   <div key={c.dress.id} className="flex justify-between items-center text-warm-800">
                     <span className="font-medium truncate">{c.dress.name} (Talla {c.dress.size})</span>
                     <div className="flex items-center gap-2">
-                      <span className="font-bold text-amberGold-800">{formatCurrency(c.dress.baseRentalPrice)}</span>
+                      <span className="font-bold text-amberGold-800">{formatCurrency(computeSuggestedPrice(c.dress))}</span>
                       <button
                         type="button"
                         onClick={() => removeFromCart(c.dress.id)}
@@ -786,7 +919,7 @@ export default function CatalogView() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="space-y-1">
                   <label className="font-bold text-warm-800">Tarifa Renta (Bs) *</label>
                   <input
@@ -796,6 +929,17 @@ export default function CatalogView() {
                     onChange={(e) => setNewBasePrice(e.target.value.replace(/[^0-9.]/g, ""))}
                     className="w-full p-2.5 bg-warm-50 border border-warm-200 rounded-xl font-mono font-bold text-warm-900"
                     required
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="font-bold text-emerald-800">Precio Venta (Bs)</label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={newSalePrice}
+                    onChange={(e) => setNewSalePrice(e.target.value.replace(/[^0-9.]/g, ""))}
+                    placeholder="Opcional"
+                    className="w-full p-2.5 bg-warm-50 border border-warm-200 rounded-xl font-mono font-bold text-emerald-800"
                   />
                 </div>
                 <div className="space-y-1">
@@ -931,16 +1075,33 @@ export default function CatalogView() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="space-y-1">
                   <label className="font-bold text-warm-800">Tarifa Renta (Bs)</label>
                   <input
                     type="text"
                     inputMode="decimal"
                     value={editPriceStr}
-                    onChange={(e) => setEditPriceStr(e.target.value.replace(/[^0-9.]/g, ""))}
+                    onChange={(e) => {
+                      const val = e.target.value.replace(/[^0-9.]/g, "");
+                      setEditPriceStr(val);
+                      if ((editingDress.timesUsed || 0) > 0) {
+                        setEditUseDynamicPricing(false);
+                      }
+                    }}
                     className="w-full p-2.5 bg-warm-50 border border-warm-200 rounded-xl font-mono font-bold text-warm-900"
                     required
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="font-bold text-emerald-800">Precio Venta (Bs)</label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={editSalePriceStr}
+                    onChange={(e) => setEditSalePriceStr(e.target.value.replace(/[^0-9.]/g, ""))}
+                    placeholder="Opcional"
+                    className="w-full p-2.5 bg-warm-50 border border-warm-200 rounded-xl font-mono font-bold text-emerald-800"
                   />
                 </div>
                 <div className="space-y-1">
@@ -964,6 +1125,31 @@ export default function CatalogView() {
                     className="w-full p-2.5 bg-warm-50 border border-warm-200 rounded-xl font-mono text-warm-800"
                   />
                 </div>
+              </div>
+
+              {/* Explicit Pricing Mode Control (resolves manual vs dynamic depreciation confusion) */}
+              <div className="p-3 bg-amberGold-50/60 rounded-xl border border-amberGold-200 space-y-1.5">
+                <label className="flex items-center justify-between gap-2 cursor-pointer">
+                  <span className="font-bold text-warm-900 text-xs">
+                    Aplicar depreciación automática ({editingDress.timesUsed || 0} usos × -{decayRate}%)
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={editUseDynamicPricing}
+                    onChange={(e) => setEditUseDynamicPricing(e.target.checked)}
+                    className="h-4 w-4 rounded border-amberGold-400 accent-amberGold-600"
+                  />
+                </label>
+                <p className="text-[11px] text-warm-700 flex items-center justify-between">
+                  <span>Precio vigente que se mostrará en tarjeta y contrato:</span>
+                  <strong className="font-mono text-amberGold-900 text-xs">
+                    {formatCurrency(
+                      editUseDynamicPricing && (editingDress.timesUsed || 0) > 0
+                        ? computeDepreciatedPrice(Number(editPriceStr) || 0, editingDress.timesUsed || 0)
+                        : Number(editPriceStr) || 0
+                    )}
+                  </strong>
+                </p>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1009,6 +1195,118 @@ export default function CatalogView() {
           </div>
         </div>
       )}
+      {/* Direct Sale Modal */}
+      {sellingDress && (
+        <div className="fixed inset-0 z-50 bg-warm-900/60 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true">
+          <div className="bg-white rounded-3xl border border-warm-200 shadow-2xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-warm-200">
+              <div>
+                <h3 className="font-bold text-base text-warm-900">Registrar Venta de Prenda</h3>
+                <p className="text-xs text-warm-500">
+                  {sellingDress.name} (Talla {sellingDress.size} · {sellingDress.color})
+                </p>
+              </div>
+              <button onClick={() => setSellingDress(null)} aria-label="Cerrar modal" className="p-2 text-warm-400 hover:text-warm-800">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmSale} className="space-y-3.5 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="font-bold text-warm-800">Precio de Venta (Bs) *</label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={salePriceInput}
+                    onChange={(e) => setSalePriceInput(e.target.value.replace(/[^0-9.]/g, ""))}
+                    className="w-full p-2.5 bg-warm-50 border border-warm-200 rounded-xl font-mono font-bold text-emerald-800 text-sm"
+                    required
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="font-bold text-warm-800">Método de Pago *</label>
+                  <select
+                    value={salePaymentMethod}
+                    onChange={(e) => setSalePaymentMethod(e.target.value as "Efectivo" | "QR" | "Tarjeta")}
+                    className="w-full p-2.5 bg-warm-50 border border-warm-200 rounded-xl text-warm-900 font-semibold"
+                  >
+                    <option value="Efectivo">Efectivo</option>
+                    <option value="QR">QR</option>
+                    <option value="Tarjeta">Tarjeta</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="font-bold text-warm-800">Clienta (Opcional)</label>
+                  <input
+                    type="text"
+                    value={saleClientName}
+                    onChange={(e) => setSaleClientName(e.target.value)}
+                    placeholder="Clienta Mostrador"
+                    className="w-full p-2.5 bg-warm-50 border border-warm-200 rounded-xl text-warm-900"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="font-bold text-warm-800">Teléfono (Opcional)</label>
+                  <input
+                    type="tel"
+                    value={saleClientPhone}
+                    onChange={(e) => setSaleClientPhone(e.target.value)}
+                    placeholder="+591..."
+                    className="w-full p-2.5 bg-warm-50 border border-warm-200 rounded-xl text-warm-900"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="font-bold text-warm-800">Notas</label>
+                <input
+                  type="text"
+                  value={saleNotes}
+                  onChange={(e) => setSaleNotes(e.target.value)}
+                  placeholder="Opcional"
+                  className="w-full p-2.5 bg-warm-50 border border-warm-200 rounded-xl text-warm-900"
+                />
+              </div>
+
+              <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-1">
+                <div className="flex justify-between text-warm-600">
+                  <span>Costo de la prenda:</span>
+                  <span className="font-mono font-semibold">{formatCurrency(sellingDress.acquisitionCost || 0)}</span>
+                </div>
+                <div className="flex justify-between font-bold text-emerald-900 pt-1 border-t border-emerald-200/70">
+                  <span>Ganancia Neta Venta:</span>
+                  <span className="font-mono">
+                    {formatCurrency((Number(salePriceInput) || 0) - (sellingDress.acquisitionCost || 0))}
+                  </span>
+                </div>
+              </div>
+
+              <div className="pt-2 flex justify-end gap-2 border-t border-warm-100">
+                <button
+                  type="button"
+                  onClick={() => setSellingDress(null)}
+                  className="px-4 py-2 bg-warm-100 hover:bg-warm-200 text-warm-800 rounded-xl font-bold"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={isProcessingDirectSale}
+                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl font-bold shadow-sm flex items-center gap-1.5"
+                >
+                  <ShoppingBag className="h-4 w-4" />
+                  <span>{isProcessingDirectSale ? "Procesando..." : "Confirmar Venta"}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Printable Letter Size Rental Contract Modal */}
       <RentalContractModal
         isOpen={!!contractBooking}

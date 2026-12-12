@@ -50,11 +50,13 @@ interface DressItem {
   category?: string | null;
   imageUrl?: string | null;
   baseRentalPrice: number;
+  salePrice?: number | null;
+  useDynamicPricing?: boolean;
   acquisitionCost: number;
   requiredGuarantee: number;
   color: string;
   condition: "Excelente" | "Bueno" | "Requiere Mantenimiento";
-  status: "Disponible" | "Reservado" | "En Uso" | "En Lavandería";
+  status: "Disponible" | "Reservado" | "En Uso" | "En Lavandería" | "Vendido";
   timesUsed: number;
   createdAt?: string | Date;
 }
@@ -178,6 +180,9 @@ export default function PosView() {
 
   const computeSuggestedPrice = (dress: DressItem) => {
     const base = dress.baseRentalPrice || 450;
+    if (dress.useDynamicPricing === false || (dress.timesUsed || 0) === 0) {
+      return Math.round(base);
+    }
     const maxDiscount = (100 - minFloorPercent) / 100;
     const dep = Math.min(maxDiscount, ((dress.timesUsed || 0) * decayRate) / 100);
     return Math.round(Math.max(base * (minFloorPercent / 100), base * (1 - dep)));
@@ -237,6 +242,10 @@ export default function PosView() {
 
   const addToCart = (dress: DressItem) => {
     const todayYmd = getBoliviaDateStr();
+    if (dress.status === "Vendido") {
+      toast.error(`El vestido "${dress.name}" ya fue vendido`);
+      return;
+    }
     if (dress.condition === "Requiere Mantenimiento") {
       toast.error(`El vestido "${dress.name}" requiere mantenimiento antes de alquilarse`);
       return;
@@ -749,6 +758,7 @@ export default function PosView() {
               {filteredDresses.map((dress) => {
                 const isSelected = cart.some((c) => c.dress.id === dress.id);
                 const blockedNow =
+                  dress.status === "Vendido" ||
                   dress.condition === "Requiere Mantenimiento" ||
                   (dress.status === "En Lavandería" && rentalStartDate <= getBoliviaDateStr());
                 return (
@@ -1072,6 +1082,7 @@ export default function PosView() {
                 <option value="Reservado">Reservado</option>
                 <option value="En Uso">En Uso</option>
                 <option value="En Lavandería">En Lavandería</option>
+                <option value="Vendido">Vendido</option>
               </select>
             </div>
 
@@ -1149,6 +1160,7 @@ export default function PosView() {
                           <option value="Reservado">Reservado</option>
                           <option value="En Uso">En Uso</option>
                           <option value="En Lavandería">En Lavandería</option>
+                          <option value="Vendido">Vendido</option>
                         </select>
                       </td>
                       <td className="p-3 text-right space-x-1.5">
@@ -1225,6 +1237,7 @@ export default function PosView() {
                       <option value="Reservado">Reservado</option>
                       <option value="En Uso">En Uso</option>
                       <option value="En Lavandería">En Lavandería</option>
+                      <option value="Vendido">Vendido</option>
                     </select>
                   </div>
 

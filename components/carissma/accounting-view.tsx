@@ -14,7 +14,11 @@ import {
   CheckCircle2,
   X,
   Trash2,
-  Download
+  Download,
+  DollarSign,
+  Calendar,
+  Edit2,
+  Check
 } from "lucide-react";
 import {
   getCarissmaFinancialSummaryAction,
@@ -25,9 +29,10 @@ import {
   getDressesAction,
   getRentalBookingsAction,
   returnRentalDressAction,
-  deleteRentalBookingAction
+  deleteRentalBookingAction,
+  updateRentalLaundryCostAction
 } from "@/app/actions/carissma";
-import { formatCurrency, formatDateBolivia, getBoliviaDateStr } from "@/lib/utils";
+import { formatCurrency, formatDateBolivia, getBoliviaDateStr, extractCalendarDateStr, diffBoliviaCalendarDays } from "@/lib/utils";
 import { downloadExcelCsv } from "@/lib/export-csv";
 import { toast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -44,7 +49,10 @@ interface ExpenseItem {
 
 interface FinancialSummaryData {
   totalRentalsRevenue: number;
+  totalSalesRevenue?: number;
+  totalSalesCost?: number;
   totalPenaltiesRevenue: number;
+  totalLaundryCosts?: number;
   totalGuaranteesInCustody: number;
   totalExpenses: number;
   netProfit: number;
@@ -53,6 +61,7 @@ interface FinancialSummaryData {
 interface BookingItem {
   id: string;
   contractNumber: string;
+  transactionType?: string;
   clientName: string;
   clientPhone?: string | null;
   dressId: string;
@@ -65,6 +74,8 @@ interface BookingItem {
   rentalPrice: number;
   guaranteeAmount: number;
   penaltyFee: number;
+  laundryCost?: number;
+  costSnapshot?: number;
   paymentMethod: string;
   rentalStatus: "Reservado" | "En Prueba" | "Entregado" | "Devuelto / Revisión" | "En Lavandería" | "Finalizado";
   guaranteeStatus: "En Custodia" | "Devuelta" | "Retenida Parcial" | "Retenida Total";
@@ -107,7 +118,17 @@ interface DressItem {
 export default function AccountingView() {
   const confirm = useConfirm();
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<"summary" | "guarantees" | "shifts" | "analytics">("summary");
+  const [activeTab, setActiveTab] = useState<"incomes" | "summary" | "guarantees" | "shifts" | "analytics">("incomes");
+
+  // Incomes Date & Type Filter State
+  const [incomePeriod, setIncomePeriod] = useState<"all" | "7d" | "30d" | "month" | "custom">("all");
+  const [incomeMonth, setIncomeMonth] = useState(() => getBoliviaDateStr().slice(0, 7));
+  const [incomeFrom, setIncomeFrom] = useState(() => getBoliviaDateStr());
+  const [incomeTo, setIncomeTo] = useState(() => getBoliviaDateStr());
+  const [incomeTypeFilter, setIncomeTypeFilter] = useState<"Todos" | "Alquiler" | "Venta">("Todos");
+  const [incomeSearch, setIncomeSearch] = useState("");
+  const [editingLaundryId, setEditingLaundryId] = useState<string | null>(null);
+  const [laundryInputStr, setLaundryInputStr] = useState<string>("0");
 
   const [summary, setSummary] = useState<FinancialSummaryData>({
     totalRentalsRevenue: 0,
@@ -273,6 +294,53 @@ export default function AccountingView() {
   const handleExportExcel = () => {
     const todayStamp = getBoliviaDateStr();
 
+    if (activeTab === "incomes") {
+      downloadExcelCsv(
+        `carissma-ingresos-detalle-${todayStamp}`,
+        [
+          "Fecha",
+          "Folio",
+          "Clienta",
+          "Teléfono",
+          "Prenda",
+          "Talla",
+          "Tipo",
+          "Método Pago",
+          "Monto Cobrado (Bs)",
+          "Garantía (Bs)",
+          "Estado Garantía",
+          "Costo Tintorería / Prenda (Bs)",
+          "Ganancia Neta (Bs)",
+        ],
+        [
+          ...filteredIncomes.map((b) => {
+            const isSale = b.transactionType === "Venta";
+            const gross = (b.rentalPrice || 0) + (b.penaltyFee || 0);
+            const cost = isSale ? b.costSnapshot || 0 : b.laundryCost || 0;
+            const net = gross - cost;
+            return [
+              formatDateBolivia(b.rentalStartDate || b.createdAt),
+              b.contractNumber,
+              b.clientName,
+              b.clientPhone || "",
+              b.dressName,
+              b.dressSize,
+              isSale ? "Venta" : "Alquiler",
+              b.paymentMethod,
+              gross,
+              isSale ? 0 : b.guaranteeAmount,
+              isSale ? "No aplica" : b.guaranteeStatus,
+              cost,
+              net,
+            ];
+          }),
+          ["", "", "", "", "", "", "TOTALES PERIODO", "", periodGrossIncome, "", "", periodAssociatedCosts, periodNetIncome],
+        ]
+      );
+      toast.success("Reporte Excel de Ingresos descargado");
+      return;
+    }
+
     if (activeTab === "summary") {
       downloadExcelCsv(
         `carissma-contabilidad-egresos-${todayStamp}`,
@@ -351,14 +419,79 @@ export default function AccountingView() {
     toast.success("Archivo Excel de Rentabilidad de Prendas descargado");
   };
 
-  const totalIncome = (summary?.totalRentalsRevenue || 0) + (summary?.totalPenaltiesRevenue || 0);
-  const netProfit = totalIncome - (summary?.totalExpenses || 0);
+  const totalIncome =
+    (summary?.totalRentalsRevenue || 0) +
+    (summary?.totalSalesRevenue || 0) +
+    (summary?.totalPenaltiesRevenue || 0);
+  const netProfit =
+    summary?.netProfit ??
+    totalIncome -
+      (summary?.totalExpenses || 0) -
+      (summary?.totalLaundryCosts || 0) -
+      (summary?.totalSalesCost || 0);
 
   // Top rented dresses
   const topDresses = [...dresses].sort((a, b) => (b.timesUsed || 0) - (a.timesUsed || 0)).slice(0, 6);
 
-  // Filtered Guarantees
+  // Filtered Incomes (Rentals + Sales) with period filter
+  const todayBolivia = getBoliviaDateStr();
+  const filteredIncomes = bookings.filter((b) => {
+    const isSale = b.transactionType === "Venta";
+    const typeLabel = isSale ? "Venta" : "Alquiler";
+    if (incomeTypeFilter !== "Todos" && typeLabel !== incomeTypeFilter) return false;
+
+    const q = incomeSearch.trim().toLowerCase();
+    if (
+      q &&
+      !b.clientName.toLowerCase().includes(q) &&
+      !b.contractNumber.toLowerCase().includes(q) &&
+      !b.dressName.toLowerCase().includes(q)
+    ) {
+      return false;
+    }
+
+    const refYmd = extractCalendarDateStr(b.rentalStartDate || b.createdAt);
+    if (incomePeriod === "7d") {
+      const d = diffBoliviaCalendarDays(todayBolivia, refYmd);
+      return d >= 0 && d <= 7;
+    }
+    if (incomePeriod === "30d") {
+      const d = diffBoliviaCalendarDays(todayBolivia, refYmd);
+      return d >= 0 && d <= 30;
+    }
+    if (incomePeriod === "month") {
+      return refYmd.slice(0, 7) === incomeMonth;
+    }
+    if (incomePeriod === "custom") {
+      return refYmd >= incomeFrom && refYmd <= incomeTo;
+    }
+    return true;
+  });
+
+  const periodRentalsCount = filteredIncomes.filter((b) => b.transactionType !== "Venta").length;
+  const periodSalesCount = filteredIncomes.filter((b) => b.transactionType === "Venta").length;
+  const periodGrossIncome = filteredIncomes.reduce((s, b) => s + (b.rentalPrice || 0) + (b.penaltyFee || 0), 0);
+  const periodAssociatedCosts = filteredIncomes.reduce(
+    (s, b) => s + (b.transactionType === "Venta" ? b.costSnapshot || 0 : b.laundryCost || 0),
+    0
+  );
+  const periodNetIncome = periodGrossIncome - periodAssociatedCosts;
+
+  const handleSaveLaundryCost = async (bookingId: string) => {
+    const num = Number(laundryInputStr) || 0;
+    const res = await updateRentalLaundryCostAction(bookingId, num);
+    if (res.success) {
+      toast.success("Costo de tintorería actualizado");
+      setEditingLaundryId(null);
+      loadData();
+    } else {
+      toast.error(res.error || "Error al guardar tintorería");
+    }
+  };
+
+  // Filtered Guarantees (only rentals have guarantees)
   const filteredGuarantees = bookings.filter((b) => {
+    if (b.transactionType === "Venta") return false;
     const matchesSearch =
       b.clientName.toLowerCase().includes(guaranteeSearch.toLowerCase()) ||
       b.contractNumber.toLowerCase().includes(guaranteeSearch.toLowerCase()) ||
@@ -452,6 +585,17 @@ export default function AccountingView() {
       {/* Tabs */}
       <div className="flex flex-wrap items-center gap-2 border-b border-warm-200 pb-2 text-xs font-bold print:hidden">
         <button
+          onClick={() => setActiveTab("incomes")}
+          className={`px-4 py-2 rounded-xl transition-all flex items-center gap-1.5 ${
+            activeTab === "incomes"
+              ? "bg-amberGold-600 text-white shadow-warm"
+              : "bg-warm-100 text-warm-700 hover:bg-warm-200"
+          }`}
+        >
+          <DollarSign className="h-4 w-4" />
+          <span>Ingresos ({bookings.length})</span>
+        </button>
+        <button
           onClick={() => setActiveTab("summary")}
           className={`px-4 py-2 rounded-xl transition-all flex items-center gap-1.5 ${
             activeTab === "summary"
@@ -496,6 +640,296 @@ export default function AccountingView() {
           <span>Rentabilidad por Prenda</span>
         </button>
       </div>
+
+      {/* TAB 0: DEDICATED INCOMES (RENTALS & SALES) */}
+      {activeTab === "incomes" && (
+        <div className="space-y-4">
+          {/* Date & Search Filter Bar */}
+          <div className="bg-white p-4 rounded-2xl border border-warm-200 shadow-sm space-y-3 print:hidden">
+            <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+              <div className="relative flex-1 max-w-sm">
+                <Search className="h-4 w-4 text-warm-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  placeholder="Buscar por clienta, folio o prenda..."
+                  value={incomeSearch}
+                  onChange={(e) => setIncomeSearch(e.target.value)}
+                  className="w-full pl-9 pr-3 py-1.5 bg-warm-50 border border-warm-200 rounded-xl text-xs text-warm-900 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-bold text-warm-600 inline-flex items-center gap-1">
+                  <Calendar className="h-3.5 w-3.5 text-amberGold-600" /> Periodo:
+                </span>
+                {(
+                  [
+                    { id: "all", label: "Todo" },
+                    { id: "7d", label: "Últimos 7 días" },
+                    { id: "30d", label: "Último mes (30d)" },
+                    { id: "month", label: "Mes específico" },
+                    { id: "custom", label: "Rango fechas" },
+                  ] as const
+                ).map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setIncomePeriod(p.id)}
+                    className={`px-3 py-1.5 rounded-xl font-bold transition-all ${
+                      incomePeriod === p.id
+                        ? "bg-amberGold-600 text-white"
+                        : "bg-warm-100 text-warm-700 hover:bg-warm-200"
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+
+                <select
+                  value={incomeTypeFilter}
+                  onChange={(e) => setIncomeTypeFilter(e.target.value as "Todos" | "Alquiler" | "Venta")}
+                  className="py-1.5 px-3 bg-warm-50 border border-warm-200 rounded-xl font-bold text-warm-800"
+                >
+                  <option value="Todos">Alquileres + Ventas</option>
+                  <option value="Alquiler">Solo Alquileres</option>
+                  <option value="Venta">Solo Ventas</option>
+                </select>
+              </div>
+            </div>
+
+            {incomePeriod === "month" && (
+              <div className="flex items-center gap-2 pt-2 border-t border-warm-100 text-xs">
+                <label className="font-bold text-warm-700">Seleccionar mes:</label>
+                <input
+                  type="month"
+                  value={incomeMonth}
+                  onChange={(e) => setIncomeMonth(e.target.value)}
+                  className="px-3 py-1.5 bg-warm-50 border border-warm-200 rounded-xl font-mono font-bold text-warm-900"
+                />
+              </div>
+            )}
+
+            {incomePeriod === "custom" && (
+              <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-warm-100 text-xs">
+                <div className="flex items-center gap-1.5">
+                  <label className="font-bold text-warm-700">Desde:</label>
+                  <input
+                    type="date"
+                    value={incomeFrom}
+                    onChange={(e) => setIncomeFrom(e.target.value)}
+                    className="px-2.5 py-1.5 bg-warm-50 border border-warm-200 rounded-xl font-mono text-warm-900"
+                  />
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <label className="font-bold text-warm-700">Hasta:</label>
+                  <input
+                    type="date"
+                    value={incomeTo}
+                    onChange={(e) => setIncomeTo(e.target.value)}
+                    className="px-2.5 py-1.5 bg-warm-50 border border-warm-200 rounded-xl font-mono text-warm-900"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Period Summary Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="bg-white p-3.5 rounded-2xl border border-warm-200 shadow-sm">
+              <p className="text-[11px] font-semibold text-warm-500">Operaciones del Periodo</p>
+              <p className="text-base font-bold text-warm-900">
+                {periodRentalsCount} alquiler(es) · {periodSalesCount} venta(s)
+              </p>
+            </div>
+            <div className="bg-white p-3.5 rounded-2xl border border-warm-200 shadow-sm">
+              <p className="text-[11px] font-semibold text-warm-500">Ingresos Cobrados Periodo</p>
+              <p className="text-base font-bold text-amberGold-800 font-mono">{formatCurrency(periodGrossIncome)}</p>
+            </div>
+            <div className="bg-white p-3.5 rounded-2xl border border-warm-200 shadow-sm">
+              <p className="text-[11px] font-semibold text-warm-500">Tintorería / Costo Prenda</p>
+              <p className="text-base font-bold text-rose-700 font-mono">-{formatCurrency(periodAssociatedCosts)}</p>
+            </div>
+            <div className="bg-emerald-50/50 p-3.5 rounded-2xl border border-emerald-200 shadow-sm">
+              <p className="text-[11px] font-semibold text-emerald-800">Ganancia Neta Periodo</p>
+              <p className="text-base font-extrabold text-emerald-800 font-mono">{formatCurrency(periodNetIncome)}</p>
+            </div>
+          </div>
+
+          {/* Detailed Incomes Table */}
+          <div className="bg-white rounded-3xl border border-warm-200 shadow-sm overflow-hidden">
+            <div className="p-4 border-b border-warm-200 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-bold text-sm text-warm-900">
+                Detalle de Ingresos por Alquileres y Ventas ({filteredIncomes.length})
+              </h3>
+              <div className="flex items-center gap-2 print:hidden">
+                <button
+                  type="button"
+                  onClick={handleExportExcel}
+                  className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold inline-flex items-center gap-1"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Exportar Excel</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-3 py-1.5 bg-warm-100 hover:bg-warm-200 text-warm-800 border border-warm-200 rounded-xl text-xs font-bold inline-flex items-center gap-1"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  <span>PDF</span>
+                </button>
+              </div>
+            </div>
+
+            {filteredIncomes.length === 0 ? (
+              <p className="p-8 text-center text-xs text-warm-400">No hay ingresos registrados en el periodo seleccionado.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-warm-50 text-warm-600 font-semibold border-b border-warm-200">
+                    <tr>
+                      <th className="p-3">Fecha</th>
+                      <th className="p-3">Folio</th>
+                      <th className="p-3">Clienta</th>
+                      <th className="p-3">Prenda</th>
+                      <th className="p-3">Tipo</th>
+                      <th className="p-3 text-right">Monto Cobrado</th>
+                      <th className="p-3">Garantía / Estado</th>
+                      <th className="p-3 text-right">Tintorería / Costo</th>
+                      <th className="p-3 text-right">Ganancia Neta</th>
+                      <th className="p-3 text-right print:hidden">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-warm-100 text-warm-900">
+                    {filteredIncomes.map((b) => {
+                      const isSale = b.transactionType === "Venta";
+                      const gross = (b.rentalPrice || 0) + (b.penaltyFee || 0);
+                      const cost = isSale ? b.costSnapshot || 0 : b.laundryCost || 0;
+                      const net = gross - cost;
+                      return (
+                        <tr key={b.id} className="hover:bg-warm-50/60 transition-colors">
+                          <td className="p-3 text-warm-600 whitespace-nowrap">
+                            {formatDateBolivia(b.rentalStartDate || b.createdAt)}
+                          </td>
+                          <td className="p-3 font-mono font-bold text-amberGold-800 whitespace-nowrap">
+                            {b.contractNumber}
+                          </td>
+                          <td className="p-3">
+                            <p className="font-bold">{b.clientName}</p>
+                            {b.clientPhone && <p className="text-[10px] text-warm-500">{b.clientPhone}</p>}
+                          </td>
+                          <td className="p-3">
+                            <p className="font-medium">{b.dressName}</p>
+                            <p className="text-[10px] text-warm-500">
+                              Talla {b.dressSize} · {b.paymentMethod}
+                            </p>
+                          </td>
+                          <td className="p-3">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                isSale
+                                  ? "bg-purple-100 text-purple-800"
+                                  : "bg-amberGold-100 text-amberGold-900"
+                              }`}
+                            >
+                              {isSale ? "Venta" : "Alquiler"}
+                            </span>
+                          </td>
+                          <td className="p-3 text-right font-mono font-bold text-warm-900">
+                            {formatCurrency(gross)}
+                            {(b.penaltyFee || 0) > 0 && (
+                              <span className="block text-[9px] text-rose-600">
+                                (+{formatCurrency(b.penaltyFee)} mora/daño)
+                              </span>
+                            )}
+                          </td>
+                          <td className="p-3">
+                            {isSale ? (
+                              <span className="text-[10px] text-warm-400">No aplica</span>
+                            ) : (
+                              <div>
+                                <span className="font-mono font-bold text-emerald-800">
+                                  {formatCurrency(b.guaranteeAmount)}
+                                </span>
+                                <span className="block text-[10px] text-warm-500">{b.guaranteeStatus}</span>
+                              </div>
+                            )}
+                          </td>
+                          <td className="p-3 text-right font-mono">
+                            {isSale ? (
+                              <span className="text-rose-700" title="Costo de adquisición de la prenda">
+                                Costo: {formatCurrency(cost)}
+                              </span>
+                            ) : editingLaundryId === b.id ? (
+                              <div className="inline-flex items-center gap-1">
+                                <input
+                                  type="text"
+                                  inputMode="decimal"
+                                  value={laundryInputStr}
+                                  onChange={(e) => setLaundryInputStr(e.target.value.replace(/[^0-9.]/g, ""))}
+                                  className="w-16 p-1 bg-white border border-amberGold-400 rounded text-right text-xs font-bold"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveLaundryCost(b.id)}
+                                  className="p-1 bg-emerald-600 text-white rounded"
+                                  title="Guardar costo tintorería"
+                                >
+                                  <Check className="h-3 w-3" />
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingLaundryId(b.id);
+                                  setLaundryInputStr(String(b.laundryCost || 0));
+                                }}
+                                className="inline-flex items-center gap-1 text-warm-700 hover:text-amberGold-800"
+                                title="Editar costo de tintorería de este alquiler"
+                              >
+                                <span>{formatCurrency(cost)}</span>
+                                <Edit2 className="h-3 w-3 text-warm-400 print:hidden" />
+                              </button>
+                            )}
+                          </td>
+                          <td
+                            className={`p-3 text-right font-mono font-extrabold ${
+                              net >= 0 ? "text-emerald-700" : "text-rose-700"
+                            }`}
+                          >
+                            {formatCurrency(net)}
+                          </td>
+                          <td className="p-3 text-right space-x-1 whitespace-nowrap print:hidden">
+                            {!isSale && (
+                              <button
+                                type="button"
+                                onClick={() => setSelectedContractBooking(b)}
+                                className="px-2 py-1 bg-warm-100 hover:bg-warm-200 text-warm-800 rounded-lg text-[11px] font-bold inline-flex items-center gap-1"
+                              >
+                                <Printer className="h-3 w-3" />
+                                <span>Contrato</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteBooking(b)}
+                              className="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-lg border border-rose-200 text-[11px] font-bold inline-flex items-center"
+                              title="Eliminar registro"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* TAB 1: EXPENSES */}
       {activeTab === "summary" && (
@@ -614,6 +1048,7 @@ export default function AccountingView() {
                     <th className="p-3">Contrato</th>
                     <th className="p-3">Clienta</th>
                     <th className="p-3">Prenda</th>
+                    <th className="p-3">Monto Alquiler</th>
                     <th className="p-3">Depósito Garantía</th>
                     <th className="p-3">Estado Garantía</th>
                     <th className="p-3">Estado Renta</th>
@@ -632,6 +1067,7 @@ export default function AccountingView() {
                         <p className="font-medium">{b.dressName}</p>
                         <p className="text-[10px] text-warm-500">Talla {b.dressSize} • {b.dressColor}</p>
                       </td>
+                      <td className="p-3 font-mono font-bold text-warm-900">{formatCurrency(b.rentalPrice)}</td>
                       <td className="p-3 font-bold text-emerald-800">{formatCurrency(b.guaranteeAmount)}</td>
                       <td className="p-3">
                         <span
@@ -972,7 +1408,6 @@ export default function AccountingView() {
       <RentalContractModal
         isOpen={!!selectedContractBooking}
         booking={selectedContractBooking}
-        bookings={bookings}
         onClose={() => setSelectedContractBooking(null)}
         onDelete={handleDeleteBooking}
       />

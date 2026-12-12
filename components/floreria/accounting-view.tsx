@@ -41,6 +41,8 @@ import ShiftReportModal, { ShiftReportData } from "./shift-report-modal";
 
 type FinancialSummary = {
   totalIncome: number;
+  totalGrossCollected?: number;
+  totalDeliveryFees?: number;
   totalPosSales: number;
   totalOrderSales: number;
   totalExpensesCategory: number;
@@ -301,10 +303,11 @@ export default function AccountingView() {
             e.description,
             e.amount,
           ]),
-          ["", "", "TOTAL INGRESOS", summary.totalIncome],
+          ["", "", "TOTAL INGRESOS NETOS TIENDA (SIN DELIVERY)", summary.totalIncome],
+          ["", "", "RECAUDACIÓN DELIVERY (MOTORIZADOS - NO SUMA A GANANCIA)", summary.totalDeliveryFees || 0],
           ["", "", "TOTAL EGRESOS OPERATIVOS", summary.totalExpensesCategory],
           ["", "", "TOTAL MERMAS", summary.totalMermaCost],
-          ["", "", "GANANCIA NETA", summary.netProfit],
+          ["", "", "GANANCIA NETA REAL TIENDA", summary.netProfit],
         ]
       );
       toast.success("Archivo Excel de Balance y Egresos descargado");
@@ -328,26 +331,31 @@ export default function AccountingView() {
           "Arreglo",
           "Pago",
           "Estado",
-          "Envío (Bs)",
-          "Total (Bs)",
+          "Subtotal Producto Neto (Bs)",
+          "Costo Delivery (Bs)",
+          "Total Cobrado (Bs)",
         ],
-        orders.map((ord) => [
-          ord.orderNumber,
-          formatDateBolivia(ord.deliveryDate),
-          ord.deliveryTime,
-          ord.clientName,
-          ord.clientPhone || "",
-          ord.recipientName,
-          ord.recipientPhone || "",
-          ord.address,
-          ord.zone,
-          ord.mapsUrl || "",
-          ord.arrangementName,
-          ord.paymentMethod || "Efectivo",
-          ord.status,
-          ord.deliveryFee || 0,
-          ord.total,
-        ])
+        orders.map((ord) => {
+          const prodNet = ord.salePrice && ord.salePrice > 0 ? ord.salePrice : Math.max(0, (ord.total || 0) - (ord.deliveryFee || 0));
+          return [
+            ord.orderNumber,
+            formatDateBolivia(ord.deliveryDate),
+            ord.deliveryTime,
+            ord.clientName,
+            ord.clientPhone || "",
+            ord.recipientName,
+            ord.recipientPhone || "",
+            ord.address,
+            ord.zone,
+            ord.mapsUrl || "",
+            ord.arrangementName,
+            ord.paymentMethod || "Efectivo",
+            ord.status,
+            prodNet,
+            ord.deliveryFee || 0,
+            ord.total,
+          ];
+        })
       );
       toast.success("Archivo Excel de Pedidos y Ventas descargado");
       return;
@@ -523,17 +531,20 @@ export default function AccountingView() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <div className="bg-white p-4 rounded-2xl border border-warm-200 shadow-sm space-y-1">
           <div className="flex items-center justify-between text-xs text-warm-500 font-semibold">
-            <span>Ingresos Totales</span>
+            <span>Ingresos Netos Tienda</span>
             <div className="p-1.5 bg-emerald-100 text-emerald-700 rounded-lg">
               <TrendingUp className="h-4 w-4" />
             </div>
           </div>
           <p className="text-xl font-bold text-warm-900">{formatCurrency(summary.totalIncome)}</p>
-          <div className="flex items-center gap-2 text-[10px] text-warm-400">
+          <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-warm-500">
             <span>POS: {formatCurrency(summary.totalPosSales)}</span>
             <span>•</span>
-            <span>Pedidos: {formatCurrency(summary.totalOrderSales)}</span>
+            <span>Productos: {formatCurrency(summary.totalOrderSales)}</span>
           </div>
+          <p className="text-[10px] font-semibold text-blue-700">
+            Delivery motorizados (aparte): {formatCurrency(summary.totalDeliveryFees || 0)}
+          </p>
         </div>
 
         <div className="bg-white p-4 rounded-2xl border border-warm-200 shadow-sm space-y-1">
@@ -553,7 +564,7 @@ export default function AccountingView() {
 
         <div className="bg-white p-4 rounded-2xl border border-warm-200 shadow-sm space-y-1">
           <div className="flex items-center justify-between text-xs text-warm-500 font-semibold">
-            <span>Ganancia Neta</span>
+            <span>Ganancia Neta (Sin Delivery)</span>
             <div className="p-1.5 bg-terracotta-100 text-terracotta-700 rounded-lg">
               <DollarSign className="h-4 w-4" />
             </div>
@@ -561,18 +572,18 @@ export default function AccountingView() {
           <p className={`text-xl font-bold ${summary.netProfit >= 0 ? "text-emerald-700" : "text-rose-600"}`}>
             {formatCurrency(summary.netProfit)}
           </p>
-          <p className="text-[10px] text-warm-400">Margen neto operativo acumulado</p>
+          <p className="text-[10px] text-warm-400">Ventas netas de flores menos egresos</p>
         </div>
 
         <div className="bg-white p-4 rounded-2xl border border-warm-200 shadow-sm space-y-1">
           <div className="flex items-center justify-between text-xs text-warm-500 font-semibold">
-            <span>Cierres de Caja</span>
+            <span>Delivery Motorizados</span>
             <div className="p-1.5 bg-blue-100 text-blue-700 rounded-lg">
-              <History className="h-4 w-4" />
+              <Truck className="h-4 w-4" />
             </div>
           </div>
-          <p className="text-xl font-bold text-warm-900">{shifts.length} Registros</p>
-          <p className="text-[10px] text-warm-400">Arqueos archivados en sistema</p>
+          <p className="text-xl font-bold text-blue-800">{formatCurrency(summary.totalDeliveryFees || 0)}</p>
+          <p className="text-[10px] text-warm-400">Recaudado para taxis / Yango ({shifts.length} arqueos)</p>
         </div>
       </div>
 
@@ -775,10 +786,12 @@ export default function AccountingView() {
               return matchesSearch && matchesStatus && matchesPayment;
             });
 
+            const totalProductNet = filtered.reduce(
+              (acc, o) => acc + (o.salePrice && o.salePrice > 0 ? o.salePrice : Math.max(0, (o.total || 0) - (o.deliveryFee || 0))),
+              0
+            );
+            const totalDeliveryCollected = filtered.reduce((acc, o) => acc + (o.deliveryFee || 0), 0);
             const totalRevenue = filtered.reduce((acc, o) => acc + (o.total || 0), 0);
-            const totalCash = filtered.filter((o) => (o.paymentMethod || "Efectivo") === "Efectivo").reduce((acc, o) => acc + (o.total || 0), 0);
-            const totalQR = filtered.filter((o) => o.paymentMethod === "QR").reduce((acc, o) => acc + (o.total || 0), 0);
-            const totalCard = filtered.filter((o) => o.paymentMethod === "Tarjeta").reduce((acc, o) => acc + (o.total || 0), 0);
 
             return (
               <>
@@ -789,33 +802,50 @@ export default function AccountingView() {
                     <span className="text-[10px] text-warm-400">Total en vista actual</span>
                   </div>
 
-                  <div className="bg-white p-3.5 rounded-2xl border border-warm-200 shadow-sm space-y-1">
-                    <span className="text-[11px] font-bold text-warm-500">Total Facturado</span>
-                    <p className="text-lg font-bold text-emerald-700 font-mono">{formatCurrency(totalRevenue)}</p>
-                    <span className="text-[10px] text-emerald-600 font-medium">100% ingresos de pedidos</span>
+                  <div className="bg-emerald-50/50 p-3.5 rounded-2xl border border-emerald-200 shadow-sm space-y-1">
+                    <span className="text-[11px] font-bold text-emerald-800">Subtotal Productos (Neto Tienda)</span>
+                    <p className="text-lg font-bold text-emerald-800 font-mono">{formatCurrency(totalProductNet)}</p>
+                    <span className="text-[10px] text-emerald-700 font-medium">Ingreso real de Farfalina</span>
+                  </div>
+
+                  <div className="bg-blue-50/40 p-3.5 rounded-2xl border border-blue-200 shadow-sm space-y-1">
+                    <span className="text-[11px] font-bold text-blue-800">Costo Delivery (Motorizados)</span>
+                    <p className="text-lg font-bold text-blue-800 font-mono">{formatCurrency(totalDeliveryCollected)}</p>
+                    <span className="text-[10px] text-blue-600">No se suma a ganancia neta</span>
                   </div>
 
                   <div className="bg-white p-3.5 rounded-2xl border border-warm-200 shadow-sm space-y-1">
-                    <span className="text-[11px] font-bold text-warm-500">Recaudación en Efectivo</span>
-                    <p className="text-lg font-bold text-warm-900 font-mono">{formatCurrency(totalCash)}</p>
-                    <span className="text-[10px] text-warm-400">Para arqueo en caja física</span>
-                  </div>
-
-                  <div className="bg-white p-3.5 rounded-2xl border border-warm-200 shadow-sm space-y-1">
-                    <span className="text-[11px] font-bold text-warm-500">Recaudación QR & Tarjeta</span>
-                    <p className="text-lg font-bold text-blue-700 font-mono">{formatCurrency(totalQR + totalCard)}</p>
-                    <span className="text-[10px] text-blue-500">QR: {formatCurrency(totalQR)} • Card: {formatCurrency(totalCard)}</span>
+                    <span className="text-[11px] font-bold text-warm-500">Total Cobrado al Cliente</span>
+                    <p className="text-lg font-bold text-terracotta-700 font-mono">{formatCurrency(totalRevenue)}</p>
+                    <span className="text-[10px] text-warm-400">Producto + Delivery</span>
                   </div>
                 </div>
 
                 {/* Orders List Table */}
                 <div className="bg-white p-5 rounded-2xl border border-warm-200 shadow-sm space-y-4">
-                  <div className="flex items-center justify-between pb-3 border-b border-warm-200">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-warm-200">
                     <div className="flex items-center gap-2">
                       <Truck className="h-4 w-4 text-terracotta-600" />
-                      <h3 className="font-bold text-sm text-warm-900">Historial Consolidado de Pedidos y Envíos</h3>
+                      <h3 className="font-bold text-sm text-warm-900">Desglose de Ingresos: Producto Neto vs. Delivery ({filtered.length})</h3>
                     </div>
-                    <span className="text-xs text-warm-500 font-bold">{filtered.length} Resultados</span>
+                    <div className="flex items-center gap-2 print:hidden">
+                      <button
+                        type="button"
+                        onClick={handleExportExcel}
+                        className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold inline-flex items-center gap-1"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>Exportar Excel</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => window.print()}
+                        className="px-3 py-1.5 bg-warm-100 hover:bg-warm-200 text-warm-800 border border-warm-200 rounded-xl text-xs font-bold inline-flex items-center gap-1"
+                      >
+                        <Printer className="h-3.5 w-3.5" />
+                        <span>PDF</span>
+                      </button>
+                    </div>
                   </div>
 
                   {filtered.length === 0 ? (
@@ -835,17 +865,24 @@ export default function AccountingView() {
                             <th className="p-3">Arreglo</th>
                             <th className="p-3">Pago</th>
                             <th className="p-3">Estado</th>
-                            <th className="p-3 text-right">Total</th>
-                            <th className="p-3 text-center">Acciones</th>
+                            <th className="p-3 text-right">Monto Producto</th>
+                            <th className="p-3 text-right">Delivery</th>
+                            <th className="p-3 text-right">Total Cobrado</th>
+                            <th className="p-3 text-center print:hidden">Acciones</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-warm-100 text-warm-900">
-                          {filtered.map((ord) => (
+                          {filtered.map((ord) => {
+                            const prodNet =
+                              ord.salePrice && ord.salePrice > 0
+                                ? ord.salePrice
+                                : Math.max(0, (ord.total || 0) - (ord.deliveryFee || 0));
+                            return (
                             <tr key={ord.id} className="hover:bg-warm-50/60 transition-colors">
                               <td className="p-3 font-mono font-bold text-warm-700">{ord.orderNumber}</td>
                               <td className="p-3 font-mono text-warm-600">
                                 <div className="flex flex-col">
-                                  <span>{new Date(ord.deliveryDate).toLocaleDateString()}</span>
+                                  <span>{formatDateBolivia(ord.deliveryDate)}</span>
                                   <span className="text-[10px] text-warm-400 font-semibold">{ord.deliveryTime}</span>
                                 </div>
                               </td>
@@ -892,10 +929,16 @@ export default function AccountingView() {
                                   {ord.status}
                                 </span>
                               </td>
+                              <td className="p-3 text-right font-mono font-bold text-emerald-800">
+                                {formatCurrency(prodNet)}
+                              </td>
+                              <td className="p-3 text-right font-mono font-semibold text-blue-700">
+                                {formatCurrency(ord.deliveryFee || 0)}
+                              </td>
                               <td className="p-3 text-right font-mono font-bold text-terracotta-700 text-sm">
                                 {formatCurrency(ord.total)}
                               </td>
-                              <td className="p-3 text-center">
+                              <td className="p-3 text-center print:hidden">
                                 <div className="flex items-center justify-center gap-1.5">
                                   <button
                                     onClick={() => setSelectedOrderDetail(ord)}
@@ -928,7 +971,8 @@ export default function AccountingView() {
                                 </div>
                               </td>
                             </tr>
-                          ))}
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
@@ -1422,62 +1466,70 @@ export default function AccountingView() {
       )}
 
       {activeTab === "analytics" && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Top Selling Products / Arrangements */}
-          <div className="bg-white p-5 rounded-2xl border border-warm-200 shadow-sm space-y-4">
-            <div className="flex items-center gap-2 pb-3 border-b border-warm-200">
-              <Package className="h-4 w-4 text-terracotta-600" />
-              <h3 className="font-bold text-sm text-warm-900">Arreglos & Productos Más Vendidos</h3>
+        <div className="bg-white p-5 sm:p-6 rounded-2xl border border-warm-200 shadow-sm space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-warm-200">
+            <div className="flex items-center gap-2">
+              <Package className="h-5 w-5 text-terracotta-600" />
+              <div>
+                <h3 className="font-bold text-sm text-warm-900">Ranking Top Ventas — Arreglos & Productos Más Vendidos</h3>
+                <p className="text-[11px] text-warm-500">
+                  Ordenado por cantidad de unidades vendidas (ingresos netos sin delivery).
+                </p>
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={handleExportExcel}
+              className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold inline-flex items-center gap-1 print:hidden"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Exportar Ranking</span>
+            </button>
+          </div>
 
-            {topProducts.length === 0 ? (
-              <p className="text-xs text-warm-400 text-center py-6">No hay datos de ventas registrados aún.</p>
-            ) : (
-              <div className="space-y-2">
-                {topProducts.map((p, idx) => (
-                  <div key={idx} className="flex items-center justify-between p-3 bg-warm-50 rounded-xl border border-warm-100">
-                    <div className="flex items-center gap-3">
-                      <span className="h-6 w-6 rounded-full bg-terracotta-100 text-terracotta-700 font-bold text-xs flex items-center justify-center">
-                        #{idx + 1}
-                      </span>
-                      <div>
-                        <p className="text-xs font-bold text-warm-900">{p.name}</p>
-                        <p className="text-[10px] text-warm-500">{p.quantity} unidades vendidas</p>
+          {topProducts.length === 0 ? (
+            <p className="text-xs text-warm-400 text-center py-8">No hay datos de ventas registrados aún.</p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {topProducts.map((p, idx) => {
+                const maxQty = topProducts[0]?.quantity || 1;
+                const pct = Math.max(8, Math.round((p.quantity / maxQty) * 100));
+                return (
+                  <div key={idx} className="p-3.5 bg-warm-50 rounded-2xl border border-warm-200 space-y-2">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span
+                          className={`h-7 w-7 rounded-full font-extrabold text-xs flex items-center justify-center shrink-0 ${
+                            idx === 0
+                              ? "bg-amberGold-500 text-white"
+                              : idx === 1
+                              ? "bg-warm-300 text-warm-900"
+                              : idx === 2
+                              ? "bg-terracotta-200 text-terracotta-900"
+                              : "bg-terracotta-50 text-terracotta-700"
+                          }`}
+                        >
+                          #{idx + 1}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-warm-900 truncate">{p.name}</p>
+                          <p className="text-[11px] font-semibold text-terracotta-700">
+                            {p.quantity} {p.quantity === 1 ? "unidad vendida" : "unidades vendidas"}
+                          </p>
+                        </div>
                       </div>
+                      <span className="font-mono font-bold text-xs text-emerald-700 shrink-0">
+                        {formatCurrency(p.revenue)}
+                      </span>
                     </div>
-                    <span className="font-mono font-bold text-xs text-emerald-700">{formatCurrency(p.revenue)}</span>
+                    <div className="w-full bg-warm-200 h-1.5 rounded-full overflow-hidden">
+                      <div className="bg-terracotta-500 h-full rounded-full" style={{ width: `${pct}%` }} />
+                    </div>
                   </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Top Used Raw Ingredients */}
-          <div className="bg-white p-5 rounded-2xl border border-warm-200 shadow-sm space-y-4">
-            <div className="flex items-center gap-2 pb-3 border-b border-warm-200">
-              <TrendingUp className="h-4 w-4 text-terracotta-600" />
-              <h3 className="font-bold text-sm text-warm-900">Insumos Más Utilizados en Recetas</h3>
+                );
+              })}
             </div>
-
-            {topIngredients.length === 0 ? (
-              <p className="text-xs text-warm-400 text-center py-6">No hay consumo de insumos registrado aún en pedidos.</p>
-            ) : (
-              <div className="space-y-2">
-                {topIngredients.map((ing, idx) => (
-                  <div key={idx} className="flex items-center justify-between p-3 bg-warm-50 rounded-xl border border-warm-100">
-                    <div>
-                      <p className="text-xs font-bold text-warm-900">{ing.name}</p>
-                      <p className="text-[10px] text-warm-500">Categoría: {ing.type}</p>
-                    </div>
-                    <div className="text-right">
-                      <p className="text-xs font-bold text-warm-900">{ing.totalUsed} {ing.unit}</p>
-                      <p className="text-[10px] text-warm-500">Costo: {formatCurrency(ing.totalCost)}</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          )}
         </div>
       )}
 

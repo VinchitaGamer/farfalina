@@ -1,8 +1,8 @@
 "use client";
 
 import React from "react";
-import { ArrowRight, ArrowLeft, Printer, Shield, AlertTriangle, Check, Trash2 } from "lucide-react";
-import { formatCurrency, formatDateBolivia, extractCalendarDateStr, getBoliviaDateStr } from "@/lib/utils";
+import { ArrowRight, ArrowLeft, Printer, Shield, AlertTriangle, Check, Trash2, Archive, ArchiveRestore } from "lucide-react";
+import { formatCurrency, formatDateBolivia, extractCalendarDateStr, getBoliviaDateStr, diffBoliviaCalendarDays } from "@/lib/utils";
 import { BookingItem } from "../orders-view";
 
 interface OrdersKanbanBoardProps {
@@ -11,6 +11,7 @@ interface OrdersKanbanBoardProps {
   handleOpenInspectionModal: (booking: BookingItem) => void;
   setSelectedContractBooking: (booking: BookingItem) => void;
   onDeleteBooking: (booking: BookingItem) => void;
+  onToggleArchive?: (ids: string[], archive: boolean) => void;
 }
 
 export default function OrdersKanbanBoard({
@@ -19,16 +20,25 @@ export default function OrdersKanbanBoard({
   handleOpenInspectionModal,
   setSelectedContractBooking,
   onDeleteBooking,
+  onToggleArchive,
 }: OrdersKanbanBoardProps) {
   const [activeStage, setActiveStage] = React.useState<BookingItem["rentalStatus"]>("Reservado");
-  const [showAllFinalizado, setShowAllFinalizado] = React.useState(false);
+  const [finalizadoFilter, setFinalizadoFilter] = React.useState<"7d" | "30d" | "all" | "archived">("30d");
   const todayBolivia = getBoliviaDateStr();
   const stageReservado = filteredBookings.filter((b) => b.rentalStatus === "Reservado");
   const stagePrueba = filteredBookings.filter((b) => b.rentalStatus === "En Prueba");
   const stageEntregado = filteredBookings.filter((b) => b.rentalStatus === "Entregado");
   const stageDevuelto = filteredBookings.filter((b) => b.rentalStatus === "Devuelto / Revisión");
   const stageLavanderia = filteredBookings.filter((b) => b.rentalStatus === "En Lavandería");
-  const stageFinalizado = filteredBookings.filter((b) => b.rentalStatus === "Finalizado");
+  const allFinalizado = filteredBookings.filter((b) => b.rentalStatus === "Finalizado");
+  const stageFinalizado = allFinalizado.filter((b) => {
+    if (finalizadoFilter === "archived") return Boolean(b.isArchived);
+    if (b.isArchived) return false;
+    if (finalizadoFilter === "all") return true;
+    const refDate = b.actualReturnDate || b.rentalEndDate || b.createdAt;
+    const daysAgo = diffBoliviaCalendarDays(todayBolivia, refDate);
+    return finalizadoFilter === "7d" ? daysAgo <= 7 : daysAgo <= 30;
+  });
 
   const stages = [
     { status: "Reservado", label: "1. Reservado", mobileLabel: "Reserva", bookings: stageReservado },
@@ -335,25 +345,64 @@ export default function OrdersKanbanBoard({
           </div>
 
           {/* 6. Finalizado */}
-          <div className={`${activeStage === "Finalizado" ? "" : "hidden"} min-w-0 space-y-2.5 rounded-2xl border border-warm-200 bg-warm-50/80 p-3 md:block`}>
+          <div className={`${activeStage === "Finalizado" ? "" : "hidden"} min-w-0 space-y-2 rounded-2xl border border-warm-200 bg-warm-50/80 p-3 md:block`}>
             <div className="flex items-center justify-between pb-1.5 border-b border-warm-200">
               <span className="min-w-0 truncate text-[11px] font-bold uppercase text-emerald-900">6. Finalizado</span>
               <span className="px-1.5 py-0.5 bg-emerald-100 text-emerald-800 rounded text-[10px] font-bold">
                 {stageFinalizado.length}
               </span>
             </div>
+
+            <div className="space-y-1.5">
+              <select
+                value={finalizadoFilter}
+                onChange={(e) => setFinalizadoFilter(e.target.value as "7d" | "30d" | "all" | "archived")}
+                aria-label="Filtrar finalizados"
+                className="w-full px-2 py-1 rounded-lg border border-warm-200 bg-white text-[10px] font-bold text-warm-700"
+              >
+                <option value="7d">Últimos 7 días</option>
+                <option value="30d">Últimos 30 días</option>
+                <option value="all">Todos activos</option>
+                <option value="archived">Archivados ({allFinalizado.filter((b) => b.isArchived).length})</option>
+              </select>
+              {onToggleArchive && finalizadoFilter !== "archived" && stageFinalizado.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onToggleArchive(stageFinalizado.map((b) => b.id), true)}
+                  className="w-full py-1 px-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[10px] font-bold inline-flex items-center justify-center gap-1 transition-colors"
+                >
+                  <Archive className="h-3 w-3" />
+                  <span>Limpiar / Archivar ({stageFinalizado.length})</span>
+                </button>
+              )}
+            </div>
+
             {stageFinalizado.length === 0 ? (
-              <p className="p-4 text-center text-[11px] text-warm-400">Sin historial</p>
+              <p className="p-4 text-center text-[11px] text-warm-400">
+                {finalizadoFilter === "archived" ? "Sin archivados" : "Columna limpia"}
+              </p>
             ) : (
-              <>
-                {(showAllFinalizado ? stageFinalizado : stageFinalizado.slice(0, 10)).map((b) => (
-                  <div key={b.id} className="bg-white rounded-xl border border-warm-200 p-2.5 space-y-1.5 shadow-xs">
-                    <div className="flex justify-between items-center gap-1">
-                      <span className="text-[9px] font-mono text-warm-500 truncate">{b.contractNumber}</span>
+              stageFinalizado.map((b) => (
+                <div key={b.id} className="bg-white rounded-xl border border-warm-200 p-2.5 space-y-1.5 shadow-xs">
+                  <div className="flex justify-between items-center gap-1">
+                    <span className="text-[9px] font-mono text-warm-500 truncate">{b.contractNumber}</span>
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      {onToggleArchive && (
+                        <button
+                          type="button"
+                          onClick={() => onToggleArchive([b.id], !b.isArchived)}
+                          title={b.isArchived ? "Restaurar al tablero" : "Archivar tarjeta"}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg text-emerald-700 hover:bg-emerald-50 transition-colors"
+                        >
+                          {b.isArchived ? <ArchiveRestore className="h-3.5 w-3.5" /> : <Archive className="h-3.5 w-3.5" />}
+                        </button>
+                      )}
                       {renderCardActions(b)}
                     </div>
-                    <p className="font-bold text-[11px] text-warm-900 truncate">{b.clientName}</p>
-                    <p className="text-[10px] text-warm-500 truncate">{b.dressName}</p>
+                  </div>
+                  <p className="font-bold text-[11px] text-warm-900 truncate">{b.clientName}</p>
+                  <p className="text-[10px] text-warm-500 truncate">{b.dressName}</p>
+                  {!b.isArchived && (
                     <button
                       type="button"
                       onClick={() => handleAdvanceStatus(b, "En Lavandería")}
@@ -363,20 +412,9 @@ export default function OrdersKanbanBoard({
                       <ArrowLeft className="h-3 w-3" />
                       <span>Volver a Tintorería</span>
                     </button>
-                  </div>
-                ))}
-                {stageFinalizado.length > 10 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowAllFinalizado((prev) => !prev)}
-                    className="w-full py-1.5 px-2 rounded-xl border border-warm-200 bg-white hover:bg-warm-100 text-[10px] font-bold text-warm-700 transition-colors"
-                  >
-                    {showAllFinalizado
-                      ? "Mostrar últimos 10"
-                      : `Ver todos (${stageFinalizado.length})`}
-                  </button>
-                )}
-              </>
+                  )}
+                </div>
+              ))
             )}
           </div>
         </div>

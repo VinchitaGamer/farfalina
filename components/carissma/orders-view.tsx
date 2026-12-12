@@ -8,6 +8,7 @@ import {
   getCarissmaConfigAction,
   updateRentalStatusAction,
   deleteRentalBookingAction,
+  toggleArchiveRentalBookingsAction,
 } from "@/app/actions/carissma";
 import {
   getBoliviaDateStr,
@@ -26,6 +27,7 @@ import OrdersInspectionModal from "./orders/orders-inspection-modal";
 export interface BookingItem {
   id: string;
   contractNumber: string;
+  transactionType?: string;
   clientName: string;
   clientPhone?: string | null;
   dressId: string;
@@ -38,6 +40,8 @@ export interface BookingItem {
   rentalPrice: number;
   guaranteeAmount: number;
   penaltyFee: number;
+  laundryCost?: number;
+  isArchived?: boolean;
   paymentMethod: string;
   rentalStatus: "Reservado" | "En Prueba" | "Entregado" | "Devuelto / Revisión" | "En Lavandería" | "Finalizado";
   guaranteeStatus: "En Custodia" | "Devuelta" | "Retenida Parcial" | "Retenida Total";
@@ -150,8 +154,20 @@ export default function OrdersView() {
     }
   };
 
-  // Filter Bookings
-  const filteredBookings = bookings.filter((b) => {
+  const handleToggleArchive = async (ids: string[], archive: boolean) => {
+    if (ids.length === 0) return;
+    const res = await toggleArchiveRentalBookingsAction(ids, archive);
+    if (res.success) {
+      toast.success(archive ? `${ids.length} registro(s) archivado(s)` : "Registro restaurado al tablero");
+      loadAll();
+    } else {
+      toast.error(res.error || "No se pudo actualizar el archivo");
+    }
+  };
+
+  // Filter Bookings (only rentals appear in rental pipeline/calendar/agenda)
+  const rentalBookings = bookings.filter((b) => b.transactionType !== "Venta");
+  const filteredBookings = rentalBookings.filter((b) => {
     const q = searchFilter.toLowerCase();
     return (
       b.clientName.toLowerCase().includes(q) ||
@@ -180,7 +196,7 @@ export default function OrdersView() {
     const m = String(currentCalendarDate.getMonth() + 1).padStart(2, "0");
     const d = String(day).padStart(2, "0");
     const dayDateStr = `${y}-${m}-${d}`;
-    return bookings.filter((b) => {
+    return rentalBookings.filter((b) => {
       const startStr = extractCalendarDateStr(b.rentalStartDate);
       const endStr = extractCalendarDateStr(b.rentalEndDate);
       return dayDateStr >= startStr && dayDateStr <= endStr;
@@ -276,6 +292,7 @@ export default function OrdersView() {
           handleOpenInspectionModal={setInspectingBooking}
           setSelectedContractBooking={setSelectedContractBooking}
           onDeleteBooking={handleDeleteBooking}
+          onToggleArchive={handleToggleArchive}
         />
       )}
 
@@ -330,7 +347,6 @@ export default function OrdersView() {
       <RentalContractModal
         isOpen={!!selectedContractBooking}
         booking={selectedContractBooking}
-        bookings={bookings}
         onClose={() => setSelectedContractBooking(null)}
         onDelete={handleDeleteBooking}
       />

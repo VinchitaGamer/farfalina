@@ -18,10 +18,10 @@ export const useToastStore = create<ToastState>((set) => ({
   toasts: [],
   addToast: (message, type = "success") => {
     const id = `toast-${Date.now()}-${Math.random()}`;
-    set((state) => ({ toasts: [...state.toasts, { id, message, type }] }));
+    set((state) => ({ toasts: [...state.toasts.slice(-2), { id, message, type }] }));
     setTimeout(() => {
       set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) }));
-    }, 4000);
+    }, type === "error" ? 3800 : 2200);
   },
   removeToast: (id) =>
     set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),

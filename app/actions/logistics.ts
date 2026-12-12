@@ -558,6 +558,22 @@ export async function updateOrderAction(rawInput: UpdateOrderInput): Promise<Act
   }
 }
 
+export async function toggleArchiveOrdersAction(ids: string[], isArchived: boolean): Promise<ActionResponse> {
+  try {
+    if (!Array.isArray(ids) || ids.length === 0) {
+      return { success: false, error: "Sin pedidos seleccionados", code: "VALIDATION_ERROR" };
+    }
+    const res = await prisma.orderDelivery.updateMany({
+      where: { id: { in: ids } },
+      data: { isArchived },
+    });
+    return { success: true, data: { count: res.count } };
+  } catch (err) {
+    const errorMessage = err instanceof Error ? err.message : "Error al archivar pedidos";
+    return { success: false, error: errorMessage, code: "ORDER_ARCHIVE_ERROR" };
+  }
+}
+
 export async function deleteOrderAction(id: string): Promise<ActionResponse> {
   try {
     if (!id || typeof id !== "string") {
@@ -646,17 +662,28 @@ export async function deleteOrderAction(id: string): Promise<ActionResponse> {
         if (phoneCandidates.length > 0) {
           const client = await tx.cRMClient.findFirst({
             where: { environment: "farfalina", phone: { in: phoneCandidates } },
+            include: { _count: { select: { events: true, campaigns: true } } },
           });
           if (client) {
             const nextCount = Math.max(0, client.purchaseCount - 1);
-            await tx.cRMClient.update({
-              where: { id: client.id },
-              data: {
-                purchaseCount: nextCount,
-                totalSpent: Math.max(0, client.totalSpent - order.total),
-                loyaltyTier: calculateLoyaltyTier(nextCount),
-              },
-            });
+            if (
+              nextCount === 0 &&
+              !client.notes?.trim() &&
+              !client.favoriteFlower?.trim() &&
+              client._count.events === 0 &&
+              client._count.campaigns === 0
+            ) {
+              await tx.cRMClient.delete({ where: { id: client.id } });
+            } else {
+              await tx.cRMClient.update({
+                where: { id: client.id },
+                data: {
+                  purchaseCount: nextCount,
+                  totalSpent: Math.max(0, client.totalSpent - order.total),
+                  loyaltyTier: calculateLoyaltyTier(nextCount),
+                },
+              });
+            }
           }
         }
       }

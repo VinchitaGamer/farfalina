@@ -13,11 +13,13 @@ import {
   Copy,
   Check,
   Phone,
+  Printer,
 } from "lucide-react";
 import { createUnifiedTicketAction } from "@/app/actions/logistics";
 import { formatCurrency, getBoliviaDateStr } from "@/lib/utils";
 import { buildDeliveryWhatsAppMessage } from "@/lib/delivery-whatsapp";
 import { toast } from "@/components/ui/toast";
+import DeliveryTicketModal from "./delivery-ticket-modal";
 
 type ChatMessageData = {
   id?: string;
@@ -90,6 +92,7 @@ export default function ChatOrderDrawer({
 
   const [loading, setLoading] = useState(false);
   const [copiedWhatsapp, setCopiedWhatsapp] = useState(false);
+  const [thermalTicketOpen, setThermalTicketOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -333,7 +336,7 @@ export default function ChatOrderDrawer({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className={`grid grid-cols-1 ${deliveryType === "delivery" ? "sm:grid-cols-2" : ""} gap-2.5`}>
                 <div className="space-y-0.5">
                   <label className="text-[11px] font-bold text-warm-800 block">Nombre Destinatario / Quién Recoge</label>
                   <input
@@ -344,19 +347,21 @@ export default function ChatOrderDrawer({
                     className="w-full p-2 bg-white border border-warm-200 rounded-lg text-xs font-medium text-warm-900"
                   />
                 </div>
-                <div className="space-y-0.5">
-                  <label className="text-[11px] font-bold text-warm-800 flex items-center gap-1">
-                    <Phone className="h-3 w-3 text-terracotta-600" />
-                    <span>Teléfono del Destinatario (Para Taxi/Delivery)</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={recipientPhone}
-                    onChange={(e) => setRecipientPhone(e.target.value)}
-                    placeholder="Ej: 77512345"
-                    className="w-full p-2 bg-white border border-warm-200 rounded-lg text-xs font-mono font-medium text-warm-900"
-                  />
-                </div>
+                {deliveryType === "delivery" && (
+                  <div className="space-y-0.5">
+                    <label className="text-[11px] font-bold text-warm-800 flex items-center gap-1">
+                      <Phone className="h-3 w-3 text-terracotta-600" />
+                      <span>Teléfono del Destinatario (Para Taxi/Delivery)</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={recipientPhone}
+                      onChange={(e) => setRecipientPhone(e.target.value)}
+                      placeholder="Ej: 77512345"
+                      className="w-full p-2 bg-white border border-warm-200 rounded-lg text-xs font-mono font-medium text-warm-900"
+                    />
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -456,20 +461,30 @@ export default function ChatOrderDrawer({
                     </div>
                   </div>
 
-                  {/* 1-click Copy WhatsApp Dispatch Box */}
+                  {/* 1-click Copy WhatsApp + Thermal Ticket Dispatch Box */}
                   <div className="p-2.5 bg-emerald-50/70 rounded-xl border border-emerald-200 space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[10px] font-bold text-emerald-900">
-                        Resumen listo para Central de Móviles / WhatsApp
+                        Resumen listo para Central de Móviles / Conductor
                       </span>
-                      <button
-                        type="button"
-                        onClick={handleCopyWhatsApp}
-                        className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[10px] font-bold flex items-center gap-1"
-                      >
-                        {copiedWhatsapp ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                        <span>{copiedWhatsapp ? "Copiado" : "Copiar para Delivery"}</span>
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={handleCopyWhatsApp}
+                          className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[10px] font-bold flex items-center gap-1"
+                        >
+                          {copiedWhatsapp ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                          <span>{copiedWhatsapp ? "Copiado" : "Copiar para Delivery"}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setThermalTicketOpen(true)}
+                          className="px-2.5 py-1 bg-terracotta-600 hover:bg-terracotta-700 text-white rounded-lg text-[10px] font-bold flex items-center gap-1"
+                        >
+                          <Printer className="h-3 w-3" />
+                          <span>Imprimir Ticket Delivery</span>
+                        </button>
+                      </div>
                     </div>
                     <pre className="text-[10px] text-emerald-950 whitespace-pre-wrap font-sans bg-white/80 p-2 rounded-lg border border-emerald-100 max-h-24 overflow-y-auto">
                       {whatsappPreviewText}
@@ -541,6 +556,26 @@ export default function ChatOrderDrawer({
           </form>
         </div>
       </div>
+
+      <DeliveryTicketModal
+        isOpen={thermalTicketOpen}
+        onClose={() => setThermalTicketOpen(false)}
+        order={{
+          clientName: buyerName.trim() || "Cliente Mostrador",
+          clientPhone: buyerPhone.trim() || null,
+          recipientName: recipientName.trim() || buyerName.trim() || "Cliente Mostrador",
+          recipientPhone: deliveryType === "delivery" ? recipientPhone.trim() || null : null,
+          address: deliveryType === "pickup" ? "Retiro en Tienda / Local" : address.trim() || "Ver ubicación en Google Maps",
+          zone: deliveryType === "pickup" ? "Tienda Central" : zone.trim(),
+          mapsUrl: deliveryType === "pickup" ? null : mapsUrl.trim() || null,
+          deliveryDate,
+          deliveryTime: deliveryTime.trim() || "Por coordinar",
+          arrangementName: arrangementName.trim() || "Arreglo Floral",
+          deliveryFee: deliveryType === "pickup" ? 0 : numDeliveryFee,
+          dedicationMessage: dedicationMessage.trim(),
+          paymentMethod,
+        }}
+      />
     </div>
   );
 }

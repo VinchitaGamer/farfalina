@@ -86,7 +86,12 @@ export default function RentalContractModal({
 
   useEffect(() => {
     if (isOpen) {
-      setSelectedIdx(0);
+      if (booking && bookings && bookings.length > 0) {
+        const matchIdx = bookings.findIndex((b) => b.id === booking.id);
+        setSelectedIdx(matchIdx >= 0 ? matchIdx : 0);
+      } else {
+        setSelectedIdx(0);
+      }
     }
   }, [isOpen, booking, bookings]);
 
@@ -395,7 +400,7 @@ export default function RentalContractModal({
                   <p>C.I. / DNI: <strong>{activeBooking.clientCI || "Verificado en tienda"}</strong></p>
                 </div>
                 <p className="text-[8.5px] text-warm-500">
-                  Calidad: <em>Cliente Titular y Responsable Solidario</em>
+                  Calidad: <em>Titular del Alquiler (Responsable del cuidado y devolución de la prenda)</em>
                 </p>
               </div>
 

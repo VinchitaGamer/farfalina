@@ -157,17 +157,28 @@ export async function deletePOSTicketAction(id: string): Promise<ActionResponse>
       if (phoneCandidates.length > 0) {
         const client = await tx.cRMClient.findFirst({
           where: { environment: "farfalina", phone: { in: phoneCandidates } },
+          include: { _count: { select: { events: true, campaigns: true } } },
         });
         if (client) {
           const nextCount = Math.max(0, client.purchaseCount - 1);
-          await tx.cRMClient.update({
-            where: { id: client.id },
-            data: {
-              purchaseCount: nextCount,
-              totalSpent: Math.max(0, client.totalSpent - ticket.totalAmount),
-              loyaltyTier: calculateLoyaltyTier(nextCount),
-            },
-          });
+          if (
+            nextCount === 0 &&
+            !client.notes?.trim() &&
+            !client.favoriteFlower?.trim() &&
+            client._count.events === 0 &&
+            client._count.campaigns === 0
+          ) {
+            await tx.cRMClient.delete({ where: { id: client.id } });
+          } else {
+            await tx.cRMClient.update({
+              where: { id: client.id },
+              data: {
+                purchaseCount: nextCount,
+                totalSpent: Math.max(0, client.totalSpent - ticket.totalAmount),
+                loyaltyTier: calculateLoyaltyTier(nextCount),
+              },
+            });
+          }
         }
       }
 
@@ -215,9 +226,16 @@ export async function getFinancialMetricsAction(): Promise<ActionResponse> {
 
     const standalonePosTickets = posTickets.filter((t) => !pairedTicketNumbers.has(t.ticketNumber));
 
+    // Exclude external courier/motorizado delivery fees from store Net Income & Net Profit
     const totalPosSales = standalonePosTickets.reduce((acc, t) => acc + t.totalAmount, 0);
-    const totalOrderSales = orderDeliveries.reduce((acc, o) => acc + o.total, 0);
-    const totalIncome = totalPosSales + totalOrderSales;
+    const totalDeliveryFees = orderDeliveries.reduce((acc, o) => acc + (o.deliveryFee || 0), 0);
+    const totalOrderProductSales = orderDeliveries.reduce(
+      (acc, o) => acc + (o.salePrice > 0 ? o.salePrice : Math.max(0, o.total - (o.deliveryFee || 0))),
+      0
+    );
+    const totalOrderSales = totalOrderProductSales;
+    const totalGrossCollected = totalPosSales + totalOrderProductSales + totalDeliveryFees;
+    const totalIncome = totalPosSales + totalOrderProductSales;
 
     // 2. Registered Expenses (Luz, Sueldos, Admin, Insumos/Proveedores, etc.)
     const expenses = await prisma.financialExpense.findMany({
@@ -250,11 +268,12 @@ export async function getFinancialMetricsAction(): Promise<ActionResponse> {
       return { ...s, tickets: shiftTickets };
     });
 
-    // 5. Top Selling Arrangements & Products Analysis (ZERO double-counting)
+    // 5. Top Selling Arrangements & Products Analysis (ZERO double-counting & ZERO delivery rows)
     const productSalesMap: Record<string, { name: string; quantity: number; revenue: number }> = {};
 
     standalonePosTickets.forEach((ticket) => {
       ticket.ticketItems.forEach((item) => {
+        if (item.itemName.startsWith("Servicio de Delivery")) return;
         if (!productSalesMap[item.itemName]) {
           productSalesMap[item.itemName] = { name: item.itemName, quantity: 0, revenue: 0 };
         }
@@ -264,26 +283,42 @@ export async function getFinancialMetricsAction(): Promise<ActionResponse> {
     });
 
     orderDeliveries.forEach((order) => {
-      const name = order.arrangementName || "Arreglo Personalizado";
-      if (!productSalesMap[name]) {
-        productSalesMap[name] = { name, quantity: 0, revenue: 0 };
-      }
-      productSalesMap[name].quantity += 1;
-      productSalesMap[name].revenue += order.salePrice > 0 ? order.salePrice : Math.max(0, order.total - order.deliveryFee);
+      const rawName = (order.arrangementName || "Arreglo Personalizado").trim();
+      // Parse multi-item strings like "2x Ramo Rosas, 1x Girasol" if present
+      const parts = rawName.split(/\s*\+\s*|\s*,\s*/).filter(Boolean);
+      const netRev = order.salePrice > 0 ? order.salePrice : Math.max(0, order.total - (order.deliveryFee || 0));
 
-      if (order.deliveryFee > 0) {
-        const delivKey = `Servicio de Delivery (${order.zone})`;
-        if (!productSalesMap[delivKey]) {
-          productSalesMap[delivKey] = { name: delivKey, quantity: 0, revenue: 0 };
+      if (parts.length > 1) {
+        let totalUnits = 0;
+        const parsedParts = parts.map((p) => {
+          const m = p.match(/^(\d+)\s*x\s+(.+)$/i);
+          const qty = m ? Math.max(1, parseInt(m[1], 10)) : 1;
+          const label = m ? m[2].trim() : p.trim();
+          totalUnits += qty;
+          return { qty, label };
+        });
+        parsedParts.forEach(({ qty, label }) => {
+          if (!productSalesMap[label]) {
+            productSalesMap[label] = { name: label, quantity: 0, revenue: 0 };
+          }
+          productSalesMap[label].quantity += qty;
+          productSalesMap[label].revenue += totalUnits > 0 ? (netRev * qty) / totalUnits : 0;
+        });
+      } else {
+        const singleMatch = rawName.match(/^(\d+)\s*x\s+(.+)$/i);
+        const qty = singleMatch ? Math.max(1, parseInt(singleMatch[1], 10)) : 1;
+        const label = singleMatch ? singleMatch[2].trim() : rawName;
+        if (!productSalesMap[label]) {
+          productSalesMap[label] = { name: label, quantity: 0, revenue: 0 };
         }
-        productSalesMap[delivKey].quantity += 1;
-        productSalesMap[delivKey].revenue += order.deliveryFee;
+        productSalesMap[label].quantity += qty;
+        productSalesMap[label].revenue += netRev;
       }
     });
 
     const topSellingProducts = Object.values(productSalesMap)
-      .sort((a, b) => b.revenue - a.revenue)
-      .slice(0, 10);
+      .sort((a, b) => b.quantity - a.quantity || b.revenue - a.revenue)
+      .slice(0, 12);
 
     // 6. Most Used Raw Ingredients Analysis
     const ingredientUsageMap: Record<
@@ -319,6 +354,8 @@ export async function getFinancialMetricsAction(): Promise<ActionResponse> {
       data: {
         summary: {
           totalIncome,
+          totalGrossCollected,
+          totalDeliveryFees,
           totalPosSales,
           totalOrderSales,
           totalExpensesCategory,

@@ -23,6 +23,7 @@ export default function OrdersInspectionModal({
   const [returnNotes, setReturnNotes] = useState("");
   const [calculatedLateDays, setCalculatedLateDays] = useState(0);
   const [penaltyFeeInput, setPenaltyFeeInput] = useState<number | string>(0);
+  const [laundryCostInput, setLaundryCostInput] = useState<number | string>(0);
   const [guaranteeStatusChoice, setGuaranteeStatusChoice] = useState<"Devuelta" | "Retenida Parcial" | "Retenida Total">("Devuelta");
   const [nextDressStatusChoice, setNextDressStatusChoice] = useState<"Devuelto / Revisión" | "En Lavandería" | "Disponible" | "Requiere Mantenimiento">("En Lavandería");
   const [processingReturn, setProcessingReturn] = useState(false);
@@ -40,6 +41,7 @@ export default function OrdersInspectionModal({
       setCalculatedLateDays(diffDays);
       const suggestedPenalty = diffDays * lateFeePerDay;
       setPenaltyFeeInput(suggestedPenalty);
+      setLaundryCostInput(inspectingBooking.laundryCost || 0);
       setGuaranteeStatusChoice(suggestedPenalty > 0 ? "Retenida Parcial" : "Devuelta");
     }
   }, [inspectingBooking, lateFeePerDay]);
@@ -51,7 +53,8 @@ export default function OrdersInspectionModal({
     setProcessingReturn(true);
     const res = await returnRentalDressAction({
       bookingId: inspectingBooking.id,
-      penaltyFee: Number(penaltyFeeInput),
+      penaltyFee: Number(penaltyFeeInput) || 0,
+      laundryCost: Number(laundryCostInput) || 0,
       guaranteeStatus: guaranteeStatusChoice,
       nextDressStatus: nextDressStatusChoice,
       notes: returnNotes.trim() || undefined,
@@ -141,22 +144,35 @@ export default function OrdersInspectionModal({
             </div>
           </div>
 
-          <div className="space-y-1">
-            <label className="font-bold text-warm-800">Destino de la Prenda *</label>
-            <select
-              value={nextDressStatusChoice}
-              onChange={(e) =>
-                setNextDressStatusChoice(
-                  e.target.value as "Devuelto / Revisión" | "En Lavandería" | "Disponible" | "Requiere Mantenimiento"
-                )
-              }
-              className="w-full p-2.5 bg-warm-50 border border-warm-200 rounded-xl text-base sm:text-xs text-warm-900"
-            >
-              <option value="En Lavandería">Enviar a 5. Tintorería / Lavado Seco</option>
-              <option value="Devuelto / Revisión">Pasar a 4. Revisión en Tienda</option>
-              <option value="Disponible">Disponible Directo en Perchero (Limpia)</option>
-              <option value="Requiere Mantenimiento">Requiere Modistería / Arreglo</option>
-            </select>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="font-bold text-warm-800">Destino de la Prenda *</label>
+              <select
+                value={nextDressStatusChoice}
+                onChange={(e) =>
+                  setNextDressStatusChoice(
+                    e.target.value as "Devuelto / Revisión" | "En Lavandería" | "Disponible" | "Requiere Mantenimiento"
+                  )
+                }
+                className="w-full p-2.5 bg-warm-50 border border-warm-200 rounded-xl text-base sm:text-xs text-warm-900"
+              >
+                <option value="En Lavandería">Enviar a 5. Tintorería / Lavado Seco</option>
+                <option value="Devuelto / Revisión">Pasar a 4. Revisión en Tienda</option>
+                <option value="Disponible">Disponible Directo en Perchero (Limpia)</option>
+                <option value="Requiere Mantenimiento">Requiere Modistería / Arreglo</option>
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="font-bold text-warm-800">Costo Tintorería (Bs, opcional)</label>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={laundryCostInput}
+                onChange={(e) => setLaundryCostInput(e.target.value.replace(/[^0-9.]/g, ""))}
+                placeholder="0"
+                className="w-full p-2.5 bg-warm-50 border border-warm-200 rounded-xl text-base sm:text-xs font-mono font-bold text-warm-900"
+              />
+            </div>
           </div>
 
           <div className="space-y-1">

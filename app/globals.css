@@ -165,6 +165,14 @@ input[type="number"] {
     overflow: visible !important;
     background: #FFFFFF !important;
   }
+
+  #printable-card-sheet,
+  #printable-delivery-thermal {
+    border: none !important;
+    box-shadow: none !important;
+    margin: 0 auto !important;
+    background: #FFFFFF !important;
+  }
 }
 
 /* Ocultar badge y drawer flotante inyectado por Netlify */

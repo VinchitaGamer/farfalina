@@ -309,7 +309,7 @@ export default function EditOrderModal({ isOpen, onClose, order, onSaved }: Edit
               </div>
             </div>
 
-            <div>
+            <div className={deliveryType === "pickup" ? "sm:col-span-2" : ""}>
               <label className="font-bold text-warm-700 block mb-1">Destinatario / Quién Recibe:</label>
               <div className="relative">
                 <User className="h-3.5 w-3.5 text-warm-400 absolute left-2.5 top-2.5" />
@@ -323,19 +323,21 @@ export default function EditOrderModal({ isOpen, onClose, order, onSaved }: Edit
               </div>
             </div>
 
-            <div>
-              <label className="font-bold text-warm-700 block mb-1">Teléfono del Destinatario (Para Delivery):</label>
-              <div className="relative">
-                <Phone className="h-3.5 w-3.5 text-warm-400 absolute left-2.5 top-2.5" />
-                <input
-                  type="text"
-                  value={recipientPhone}
-                  onChange={(e) => setRecipientPhone(e.target.value)}
-                  placeholder="Celular de quien recibe..."
-                  className="w-full pl-8 pr-2.5 py-2 bg-warm-50/50 border border-warm-200 rounded-xl font-mono"
-                />
+            {deliveryType === "delivery" && (
+              <div>
+                <label className="font-bold text-warm-700 block mb-1">Teléfono del Destinatario (Para Delivery):</label>
+                <div className="relative">
+                  <Phone className="h-3.5 w-3.5 text-warm-400 absolute left-2.5 top-2.5" />
+                  <input
+                    type="text"
+                    value={recipientPhone}
+                    onChange={(e) => setRecipientPhone(e.target.value)}
+                    placeholder="Celular de quien recibe..."
+                    className="w-full pl-8 pr-2.5 py-2 bg-warm-50/50 border border-warm-200 rounded-xl font-mono"
+                  />
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
           {/* Section 3: Dirección, Maps & Zona */}

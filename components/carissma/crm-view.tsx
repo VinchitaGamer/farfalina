@@ -22,6 +22,7 @@ import {
   deleteCRMClientAction,
   createCRMSpecialEventAction,
   deleteCRMSpecialEventAction,
+  cleanupZeroHistoryClientsAction,
 } from "@/app/actions/crm";
 import { formatCurrency, formatDateBolivia, getBoliviaDateStr } from "@/lib/utils";
 import { formatWhatsAppPhoneBolivia } from "@/lib/crm-utils";
@@ -221,6 +222,27 @@ export default function CrmView() {
     }
   };
 
+  const zeroHistoryCount = clients.filter((c) => (c.purchaseCount || 0) <= 0).length;
+
+  const handleCleanupZeroClients = async () => {
+    const ok = await confirm({
+      title: "¿Limpiar clientas sin historial (0 alquileres)?",
+      description: `Se eliminarán las clientas de prueba con 0 alquileres/compras que no tengan eventos especiales agendados (${zeroHistoryCount} encontrada(s)).`,
+      confirmText: "Sí, limpiar registros en 0",
+      cancelText: "Cancelar",
+      variant: "destructive",
+    });
+    if (!ok) return;
+    const res = await cleanupZeroHistoryClientsAction("carissma");
+    if (res.success) {
+      const deleted = (res.data as { deletedCount?: number })?.deletedCount ?? 0;
+      toast.success(`${deleted} registro(s) sin historial eliminado(s)`);
+      loadCRMData();
+    } else {
+      toast.error(res.error || "Error al limpiar registros");
+    }
+  };
+
   const filteredClients = clients.filter((c) => {
     const matchesSearch = c.name.toLowerCase().includes(searchQuery.toLowerCase()) || c.phone.includes(searchQuery);
     const matchesTier = tierFilter === "Todos" || c.loyaltyTier === tierFilter;
@@ -328,6 +350,17 @@ export default function CrmView() {
                   {tier}
                 </button>
               ))}
+              {zeroHistoryCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleCleanupZeroClients}
+                  className="min-h-11 px-3 py-2 rounded-lg text-xs font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 inline-flex items-center gap-1 transition-all"
+                  title="Eliminar clientas de prueba con 0 alquileres"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Limpiar sin historial ({zeroHistoryCount})</span>
+                </button>
+              )}
             </div>
           </div>
 

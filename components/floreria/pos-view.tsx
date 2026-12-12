@@ -679,57 +679,16 @@ export default function PosView() {
                 </div>
               )}
 
-              {/* Frescura, Fecha y Alerta */}
-              <div className="p-2.5 bg-warm-50 rounded-xl border border-warm-200">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={ingIsNonPerishable}
-                    onChange={(e) => setIngIsNonPerishable(e.target.checked)}
-                    className="rounded border-warm-300 h-4 w-4"
-                  />
-                  <span className="text-xs font-bold text-warm-800 flex items-center gap-1">
-                    <ShieldCheck className="h-3.5 w-3.5 text-slate-600" /> Insumo No Perecedero (cintas, cajas, papeles, bases)
-                  </span>
-                </label>
-              </div>
-
-              <div className="grid grid-cols-3 gap-2.5">
-                <div className="space-y-1">
-                  <label className="text-[11px] font-bold text-warm-800 block">Fecha Ingreso *</label>
-                  <input
-                    type="date"
-                    value={ingEntryDate}
-                    onChange={(e) => setIngEntryDate(e.target.value)}
-                    className="w-full p-2 bg-warm-50 border border-warm-200 rounded-xl text-xs font-medium"
-                    required
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[11px] font-bold text-warm-800 block">Vida Útil (Días)</label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={ingIsNonPerishable ? "" : ingShelfLifeDays}
-                    onChange={(e) => setIngShelfLifeDays(e.target.value.replace(/[^0-9]/g, ""))}
-                    disabled={ingIsNonPerishable}
-                    placeholder={ingIsNonPerishable ? "N/A" : "7"}
-                    className="w-full p-2 bg-warm-50 border border-warm-200 rounded-xl text-xs font-mono disabled:opacity-50"
-                    required={!ingIsNonPerishable}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[11px] font-bold text-warm-800 block">Alerta Stock Mín.</label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={ingWarningThreshold}
-                    onChange={(e) => setIngWarningThreshold(e.target.value.replace(/[^0-9]/g, ""))}
-                    placeholder="20"
-                    className="w-full p-2 bg-warm-50 border border-warm-200 rounded-xl text-xs font-mono font-bold"
-                    required
-                  />
-                </div>
+              {/* Fecha de Ingreso (Simplificado: sin Vida Útil, Alerta Stock ni Perecedero) */}
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-warm-800 block">Fecha de Ingreso / Compra *</label>
+                <input
+                  type="date"
+                  value={ingEntryDate}
+                  onChange={(e) => setIngEntryDate(e.target.value)}
+                  className="w-full p-2.5 bg-warm-50 border border-warm-200 rounded-xl text-xs font-medium"
+                  required
+                />
               </div>
 
               {!editingIngredient && (

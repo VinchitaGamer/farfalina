@@ -12,7 +12,7 @@ import { getBoliviaDateStr, extractCalendarDateStr } from "@/lib/utils";
 
 const DressSizeEnum = z.enum(["XS", "S", "M", "L", "XL"]);
 const DressConditionEnum = z.enum(["Excelente", "Bueno", "Requiere Mantenimiento"]);
-const DressStatusEnum = z.enum(["Disponible", "Reservado", "En Uso", "En Lavandería"]);
+const DressStatusEnum = z.enum(["Disponible", "Reservado", "En Uso", "En Lavandería", "Vendido"]);
 
 const CreateDressSchema = z.object({
   name: z.string().min(2, "El nombre del vestido es requerido"),
@@ -21,12 +21,14 @@ const CreateDressSchema = z.object({
   category: z.string().default("Gala"),
   imageUrl: z.string().optional().nullable(),
   baseRentalPrice: z.number().positive("El precio base de renta debe ser mayor a 0"),
+  salePrice: z.number().min(0).optional().nullable(),
+  useDynamicPricing: z.boolean().optional().default(true),
   acquisitionCost: z.number().positive("El costo de adquisición debe ser positivo"),
   requiredGuarantee: z.number().min(0, "La garantía no puede ser negativa"),
   color: z.string().min(1, "El color es requerido"),
 });
 
-export type CreateDressInput = z.infer<typeof CreateDressSchema>;
+export type CreateDressInput = z.input<typeof CreateDressSchema>;
 
 const UpdateDressSchema = z.object({
   id: z.string().min(1, "ID del vestido requerido"),
@@ -36,6 +38,8 @@ const UpdateDressSchema = z.object({
   category: z.string().optional(),
   imageUrl: z.string().optional().nullable(),
   baseRentalPrice: z.number().positive().optional(),
+  salePrice: z.number().min(0).optional().nullable(),
+  useDynamicPricing: z.boolean().optional(),
   acquisitionCost: z.number().positive().optional(),
   requiredGuarantee: z.number().min(0).optional(),
   color: z.string().min(1).optional(),
@@ -77,6 +81,7 @@ export type CreateRentalBookingInput = z.infer<typeof CreateRentalBookingSchema>
 const ReturnRentalDressSchema = z.object({
   bookingId: z.string().min(1, "ID de reserva requerido"),
   penaltyFee: z.number().min(0).default(0),
+  laundryCost: z.number().min(0).optional(),
   guaranteeStatus: z.enum(["Devuelta", "Retenida Parcial", "Retenida Total"]).default("Devuelta"),
   nextDressStatus: z
     .enum(["Devuelto / Revisión", "En Lavandería", "Disponible", "Requiere Mantenimiento"])
@@ -84,7 +89,18 @@ const ReturnRentalDressSchema = z.object({
   notes: z.string().optional(),
 });
 
-export type ReturnRentalDressInput = z.infer<typeof ReturnRentalDressSchema>;
+export type ReturnRentalDressInput = z.input<typeof ReturnRentalDressSchema>;
+
+const SellDressSchema = z.object({
+  clientName: z.string().optional().default("Clienta Mostrador"),
+  clientPhone: z.string().optional(),
+  dressId: z.string().min(1, "Debe seleccionar un vestido"),
+  salePrice: z.number().positive("El precio de venta debe ser mayor a 0"),
+  paymentMethod: z.enum(["Efectivo", "QR", "Tarjeta"]).default("Efectivo"),
+  notes: z.string().optional(),
+});
+
+export type SellDressInput = z.input<typeof SellDressSchema>;
 
 const CloseCarissmaShiftSchema = z.object({
   shiftId: z.string().min(1, "ID de turno requerido"),
@@ -111,12 +127,6 @@ export async function getDressesAction(): Promise<ActionResponse> {
   try {
     const dresses = await prisma.dress.findMany({
       orderBy: { createdAt: "desc" },
-      include: {
-        bookings: {
-          orderBy: { createdAt: "desc" },
-          take: 3,
-        },
-      },
     });
 
     return {
@@ -144,7 +154,7 @@ export async function createDressAction(rawInput: CreateDressInput): Promise<Act
       };
     }
 
-    const { name, brand, size, category, imageUrl, baseRentalPrice, acquisitionCost, requiredGuarantee, color } = parsed.data;
+    const { name, brand, size, category, imageUrl, baseRentalPrice, salePrice, useDynamicPricing, acquisitionCost, requiredGuarantee, color } = parsed.data;
 
     const newDress = await prisma.dress.create({
       data: {
@@ -154,6 +164,8 @@ export async function createDressAction(rawInput: CreateDressInput): Promise<Act
         category: category || "Gala",
         imageUrl: imageUrl || null,
         baseRentalPrice,
+        salePrice: salePrice && salePrice > 0 ? salePrice : null,
+        useDynamicPricing: useDynamicPricing ?? true,
         acquisitionCost,
         requiredGuarantee,
         color,
@@ -236,7 +248,7 @@ export async function deleteDressAction(id: string): Promise<ActionResponse> {
 
 export async function updateDressStatusAction(
   id: string,
-  status: "Disponible" | "Reservado" | "En Uso" | "En Lavandería",
+  status: "Disponible" | "Reservado" | "En Uso" | "En Lavandería" | "Vendido",
   condition?: "Excelente" | "Bueno" | "Requiere Mantenimiento"
 ): Promise<ActionResponse> {
   try {
@@ -631,7 +643,7 @@ export async function returnRentalDressAction(rawInput: ReturnRentalDressInput):
       };
     }
 
-    const { bookingId, penaltyFee, guaranteeStatus, nextDressStatus, notes } = parsed.data;
+    const { bookingId, penaltyFee, laundryCost, guaranteeStatus, nextDressStatus, notes } = parsed.data;
 
     const booking = await prisma.rentalBooking.findUnique({ where: { id: bookingId } });
     if (!booking) {
@@ -666,6 +678,7 @@ export async function returnRentalDressAction(rawInput: ReturnRentalDressInput):
         data: {
           actualReturnDate: new Date(),
           penaltyFee: effectivePenalty,
+          ...(typeof laundryCost === "number" ? { laundryCost } : {}),
           guaranteeStatus,
           rentalStatus: nextBookingStatus,
           notes: notes ? (booking.notes ? `${booking.notes} | ${notes}` : notes) : booking.notes,
@@ -740,6 +753,172 @@ export async function returnRentalDressAction(rawInput: ReturnRentalDressInput):
   }
 }
 
+export async function sellDressAction(rawInput: SellDressInput): Promise<ActionResponse> {
+  try {
+    const parsed = SellDressSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Datos de venta inválidos",
+        code: "VALIDATION_ERROR",
+      };
+    }
+
+    const { clientName, clientPhone, dressId, salePrice, paymentMethod, notes } = parsed.data;
+    const finalClientName = (clientName || "").trim() || "Clienta Mostrador";
+
+    const dress = await prisma.dress.findUnique({ where: { id: dressId } });
+    if (!dress) {
+      return { success: false, error: "La prenda seleccionada no existe", code: "NOT_FOUND" };
+    }
+    if (dress.status === "Vendido") {
+      return { success: false, error: `La prenda "${dress.name}" ya figura como Vendida`, code: "ALREADY_SOLD" };
+    }
+
+    const activeRentalInUse = await prisma.rentalBooking.findFirst({
+      where: {
+        dressId,
+        transactionType: { not: "Venta" },
+        rentalStatus: "Entregado",
+      },
+    });
+    if (activeRentalInUse) {
+      return {
+        success: false,
+        error: `La prenda "${dress.name}" está actualmente entregada en alquiler activo (${activeRentalInUse.contractNumber}).`,
+        code: "DRESS_IN_USE",
+      };
+    }
+
+    const contractNumber = `VTA-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 900 + 100)}`;
+    const todayNoon = new Date(`${getBoliviaDateStr()}T12:00:00.000Z`);
+
+    const saleRecord = await prisma.$transaction(async (tx) => {
+      const currentShift = await tx.carissmaCashShift.findFirst({
+        where: { status: "Open" },
+        orderBy: { createdAt: "desc" },
+      });
+
+      const created = await tx.rentalBooking.create({
+        data: {
+          contractNumber,
+          transactionType: "Venta",
+          clientName: finalClientName,
+          clientPhone: clientPhone?.trim() || null,
+          dressId: dress.id,
+          dressName: dress.name,
+          dressSize: dress.size,
+          dressColor: dress.color,
+          rentalStartDate: todayNoon,
+          rentalEndDate: todayNoon,
+          actualReturnDate: new Date(),
+          rentalPrice: salePrice,
+          guaranteeAmount: 0,
+          penaltyFee: 0,
+          laundryCost: 0,
+          costSnapshot: dress.acquisitionCost || 0,
+          isArchived: true,
+          paymentMethod,
+          rentalStatus: "Finalizado",
+          guaranteeStatus: "Devuelta",
+          notes: notes?.trim() || "Venta directa de prenda",
+          shiftId: currentShift ? currentShift.id : null,
+        },
+      });
+
+      await tx.dress.update({
+        where: { id: dress.id },
+        data: {
+          status: "Vendido",
+          salePrice,
+        },
+      });
+
+      if (currentShift) {
+        await tx.carissmaCashShift.update({
+          where: { id: currentShift.id },
+          data: {
+            totalSalesCash: paymentMethod === "Efectivo" ? { increment: salePrice } : undefined,
+            totalSalesQR: paymentMethod === "QR" ? { increment: salePrice } : undefined,
+            totalSalesCard: paymentMethod === "Tarjeta" ? { increment: salePrice } : undefined,
+          },
+        });
+      }
+
+      const sanitized = sanitizeClientPhoneAndName(clientPhone || "", finalClientName);
+      if (sanitized.phone && sanitized.phone.length >= 6) {
+        const phoneCandidates = buildPhoneLookupCandidates(sanitized.phone);
+        const existingClient = await tx.cRMClient.findFirst({
+          where: { environment: "carissma", phone: { in: phoneCandidates } },
+        });
+        if (existingClient) {
+          const nextCount = existingClient.purchaseCount + 1;
+          await tx.cRMClient.update({
+            where: { id: existingClient.id },
+            data: {
+              purchaseCount: nextCount,
+              totalSpent: { increment: salePrice },
+              loyaltyTier: calculateLoyaltyTier(nextCount),
+              lastPurchaseAt: new Date(),
+            },
+          });
+        } else {
+          await tx.cRMClient.create({
+            data: {
+              name: sanitized.name,
+              phone: sanitized.phone,
+              environment: "carissma",
+              purchaseCount: 1,
+              totalSpent: salePrice,
+              loyaltyTier: "Bronce",
+              lastPurchaseAt: new Date(),
+            },
+          });
+        }
+      }
+
+      return created;
+    });
+
+    return { success: true, data: saleRecord };
+  } catch (err) {
+    const errorMessage = err instanceof Error ? err.message : "Error al registrar la venta del vestido";
+    return { success: false, error: errorMessage, code: "SELL_DRESS_ERROR" };
+  }
+}
+
+export async function updateRentalLaundryCostAction(bookingId: string, laundryCost: number): Promise<ActionResponse> {
+  try {
+    if (!bookingId || laundryCost < 0) {
+      return { success: false, error: "Datos inválidos para costo de tintorería", code: "VALIDATION_ERROR" };
+    }
+    const updated = await prisma.rentalBooking.update({
+      where: { id: bookingId },
+      data: { laundryCost },
+    });
+    return { success: true, data: updated };
+  } catch (err) {
+    const errorMessage = err instanceof Error ? err.message : "Error al actualizar costo de tintorería";
+    return { success: false, error: errorMessage, code: "LAUNDRY_COST_UPDATE_ERROR" };
+  }
+}
+
+export async function toggleArchiveRentalBookingsAction(ids: string[], isArchived: boolean): Promise<ActionResponse> {
+  try {
+    if (!Array.isArray(ids) || ids.length === 0) {
+      return { success: false, error: "Sin contratos seleccionados", code: "VALIDATION_ERROR" };
+    }
+    const res = await prisma.rentalBooking.updateMany({
+      where: { id: { in: ids } },
+      data: { isArchived },
+    });
+    return { success: true, data: { count: res.count } };
+  } catch (err) {
+    const errorMessage = err instanceof Error ? err.message : "Error al archivar contratos";
+    return { success: false, error: errorMessage, code: "ARCHIVE_BOOKINGS_ERROR" };
+  }
+}
+
 export async function deleteRentalBookingAction(id: string): Promise<ActionResponse> {
   try {
     if (!id) {
@@ -789,29 +968,44 @@ export async function deleteRentalBookingAction(id: string): Promise<ActionRespo
         if (phoneCandidates.length > 0) {
           const client = await tx.cRMClient.findFirst({
             where: { environment: "carissma", phone: { in: phoneCandidates } },
+            include: { _count: { select: { events: true, campaigns: true } } },
           });
           if (client) {
             const nextCount = Math.max(0, client.purchaseCount - 1);
-            await tx.cRMClient.update({
-              where: { id: client.id },
-              data: {
-                purchaseCount: nextCount,
-                totalSpent: Math.max(0, client.totalSpent - booking.rentalPrice),
-                loyaltyTier: calculateLoyaltyTier(nextCount),
-              },
-            });
+            if (
+              nextCount === 0 &&
+              !client.notes?.trim() &&
+              !client.favoriteFlower?.trim() &&
+              client._count.events === 0 &&
+              client._count.campaigns === 0
+            ) {
+              await tx.cRMClient.delete({ where: { id: client.id } });
+            } else {
+              await tx.cRMClient.update({
+                where: { id: client.id },
+                data: {
+                  purchaseCount: nextCount,
+                  totalSpent: Math.max(0, client.totalSpent - booking.rentalPrice),
+                  loyaltyTier: calculateLoyaltyTier(nextCount),
+                },
+              });
+            }
           }
         }
       }
 
-      // 4. Liberate dress and revert timesUsed if it had already been delivered
-      const hadBeenUsed = ["Entregado", "Devuelto / Revisión", "En Lavandería", "Finalizado"].includes(
-        booking.rentalStatus
-      );
+      // 4. Liberate dress and revert timesUsed if it had already been delivered as a rental
+      const isSale = booking.transactionType === "Venta";
+      const hadBeenUsed =
+        !isSale &&
+        ["Entregado", "Devuelto / Revisión", "En Lavandería", "Finalizado"].includes(
+          booking.rentalStatus
+        );
       const currentDress = await tx.dress.findUnique({ where: { id: booking.dressId } });
       const otherActive = await tx.rentalBooking.findFirst({
         where: {
           dressId: booking.dressId,
+          transactionType: { not: "Venta" },
           rentalStatus: { not: "Finalizado" },
         },
       });
@@ -1117,18 +1311,35 @@ export async function getCarissmaFinancialSummaryAction(): Promise<ActionRespons
       prisma.dress.findMany(),
     ]);
 
-    const totalRentalsRevenue = bookings.reduce((sum, b) => sum + b.rentalPrice, 0);
-    const totalPenaltiesRevenue = bookings.reduce((sum, b) => sum + b.penaltyFee, 0);
-    const totalGuaranteesInCustody = bookings.reduce((sum, b) => (b.guaranteeStatus === "En Custodia" ? sum + b.guaranteeAmount : sum), 0);
+    const rentalOnlyBookings = bookings.filter((b) => b.transactionType !== "Venta");
+    const saleOnlyBookings = bookings.filter((b) => b.transactionType === "Venta");
+
+    const totalRentalsRevenue = rentalOnlyBookings.reduce((sum, b) => sum + b.rentalPrice, 0);
+    const totalSalesRevenue = saleOnlyBookings.reduce((sum, b) => sum + b.rentalPrice, 0);
+    const totalSalesCost = saleOnlyBookings.reduce((sum, b) => sum + (b.costSnapshot || 0), 0);
+    const totalPenaltiesRevenue = rentalOnlyBookings.reduce((sum, b) => sum + b.penaltyFee, 0);
+    const totalLaundryCosts = rentalOnlyBookings.reduce((sum, b) => sum + (b.laundryCost || 0), 0);
+    const totalGuaranteesInCustody = rentalOnlyBookings.reduce(
+      (sum, b) => (b.guaranteeStatus === "En Custodia" ? sum + b.guaranteeAmount : sum),
+      0
+    );
     const totalExpenses = expenses.reduce((sum, e) => sum + e.amount, 0);
     const totalAcquisitionAssetValue = dresses.reduce((sum, d) => sum + d.acquisitionCost, 0);
-    const netProfit = totalRentalsRevenue + totalPenaltiesRevenue - totalExpenses;
+    const netProfit =
+      totalRentalsRevenue +
+      totalPenaltiesRevenue -
+      totalLaundryCosts +
+      (totalSalesRevenue - totalSalesCost) -
+      totalExpenses;
 
     return {
       success: true,
       data: {
         totalRentalsRevenue,
+        totalSalesRevenue,
+        totalSalesCost,
         totalPenaltiesRevenue,
+        totalLaundryCosts,
         totalGuaranteesInCustody,
         totalExpenses,
         totalAcquisitionAssetValue,

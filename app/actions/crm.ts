@@ -607,3 +607,40 @@ export async function deleteSpecialEventAction(eventId: string): Promise<ActionR
 export async function deleteCRMSpecialEventAction(eventId: string) {
   return deleteSpecialEventAction(eventId);
 }
+
+export async function cleanupZeroHistoryClientsAction(
+  environment: "farfalina" | "carissma" = "carissma"
+): Promise<ActionResponse> {
+  try {
+    const env = environment === "carissma" ? "carissma" : "farfalina";
+    const candidates = await prisma.cRMClient.findMany({
+      where: {
+        environment: env,
+        purchaseCount: { lte: 0 },
+      },
+      include: {
+        _count: { select: { events: true, campaigns: true } },
+      },
+    });
+
+    const removableIds = candidates
+      .filter((c) => c._count.events === 0 && c._count.campaigns === 0)
+      .map((c) => c.id);
+
+    if (removableIds.length === 0) {
+      return { success: true, data: { deletedCount: 0 } };
+    }
+
+    const res = await prisma.cRMClient.deleteMany({
+      where: { id: { in: removableIds } },
+    });
+
+    return { success: true, data: { deletedCount: res.count } };
+  } catch (err) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : "Error al limpiar clientes sin historial",
+      code: "CRM_CLEANUP_ERROR",
+    };
+  }
+}

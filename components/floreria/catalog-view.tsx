@@ -24,11 +24,13 @@ import {
   Copy,
   Check,
   ExternalLink,
+  Printer,
 } from "lucide-react";
 import { getArrangementsAction } from "@/app/actions/arrangements";
 import { createUnifiedTicketAction } from "@/app/actions/logistics";
 import NewArrangementModal from "./new-arrangement-modal";
 import EditArrangementModal from "./edit-arrangement-modal";
+import DeliveryTicketModal from "./delivery-ticket-modal";
 import { formatCurrency, getBoliviaDateStr } from "@/lib/utils";
 import { buildDeliveryWhatsAppMessage } from "@/lib/delivery-whatsapp";
 import { toast } from "@/components/ui/toast";
@@ -81,6 +83,7 @@ export default function CatalogView() {
 
   // Unified Checkout Modal State (preserved across modal close/reopen so user never loses typed info)
   const [checkoutModalOpen, setCheckoutModalOpen] = useState(false);
+  const [thermalPreviewOpen, setThermalPreviewOpen] = useState(false);
   const [deliveryType, setDeliveryType] = useState<"delivery" | "pickup">("pickup");
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
@@ -803,7 +806,7 @@ export default function CatalogView() {
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1">
+                  <div className={deliveryType === "pickup" ? "sm:col-span-2 space-y-1" : "space-y-1"}>
                     <label className="text-xs font-bold text-warm-800">Quién Recibe / Destinatario</label>
                     <input
                       type="text"
@@ -814,19 +817,21 @@ export default function CatalogView() {
                     />
                   </div>
 
-                  <div className="space-y-1">
-                    <label className="text-xs font-bold text-warm-800 flex items-center gap-1">
-                      <Phone className="h-3.5 w-3.5 text-terracotta-600" />
-                      <span>Teléfono Destinatario (Para Taxi/Yango)</span>
-                    </label>
-                    <input
-                      type="text"
-                      value={recipientPhone}
-                      onChange={(e) => setRecipientPhone(e.target.value)}
-                      placeholder="Celular de quien recibe..."
-                      className="w-full p-2 bg-white border border-warm-200 rounded-xl text-xs text-warm-900 font-mono font-medium"
-                    />
-                  </div>
+                  {deliveryType === "delivery" && (
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-warm-800 flex items-center gap-1">
+                        <Phone className="h-3.5 w-3.5 text-terracotta-600" />
+                        <span>Teléfono Destinatario (Para Taxi/Yango)</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={recipientPhone}
+                        onChange={(e) => setRecipientPhone(e.target.value)}
+                        placeholder="Celular de quien recibe..."
+                        className="w-full p-2 bg-white border border-warm-200 rounded-xl text-xs text-warm-900 font-mono font-medium"
+                      />
+                    </div>
+                  )}
 
                   <div className="space-y-1">
                     <label className="text-xs font-bold text-warm-800 flex items-center gap-1">
@@ -948,20 +953,30 @@ export default function CatalogView() {
                       </div>
                     </div>
 
-                    {/* 1-click Copy WhatsApp Dispatch Text */}
+                    {/* 1-click Copy WhatsApp + Thermal Ticket Dispatch */}
                     <div className="p-3 bg-emerald-50/70 rounded-xl border border-emerald-200 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-[11px] font-bold text-emerald-900">
-                          Texto automático para Central de Móviles / WhatsApp
+                          Despacho Central de Móviles / Conductor
                         </span>
-                        <button
-                          type="button"
-                          onClick={handleCopyWhatsApp}
-                          className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold flex items-center gap-1 transition-all"
-                        >
-                          {copiedWhatsApp ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                          <span>{copiedWhatsApp ? "¡Copiado!" : "Copiar para Delivery"}</span>
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={handleCopyWhatsApp}
+                            className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold flex items-center gap-1 transition-all"
+                          >
+                            {copiedWhatsApp ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                            <span>{copiedWhatsApp ? "¡Copiado!" : "Copiar para Delivery"}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setThermalPreviewOpen(true)}
+                            className="px-3 py-1 bg-terracotta-600 hover:bg-terracotta-700 text-white rounded-lg text-[11px] font-bold flex items-center gap-1 transition-all"
+                          >
+                            <Printer className="h-3.5 w-3.5" />
+                            <span>Imprimir Ticket Delivery</span>
+                          </button>
+                        </div>
                       </div>
                       <pre className="text-[10px] text-emerald-950 whitespace-pre-wrap font-sans bg-white/85 p-2.5 rounded-lg border border-emerald-100 max-h-28 overflow-y-auto">
                         {whatsappPreviewText}
@@ -1047,6 +1062,26 @@ export default function CatalogView() {
           </div>
         </div>
       )}
+
+      <DeliveryTicketModal
+        isOpen={thermalPreviewOpen}
+        onClose={() => setThermalPreviewOpen(false)}
+        order={{
+          clientName: customerName.trim() || "Cliente Mostrador",
+          clientPhone: customerPhone.trim() || null,
+          recipientName: recipientName.trim() || customerName.trim() || "Cliente Mostrador",
+          recipientPhone: deliveryType === "delivery" ? recipientPhone.trim() || null : null,
+          address: deliveryType === "pickup" ? "Retiro en Tienda / Local" : address.trim() || "Ver ubicación en Google Maps",
+          zone: deliveryType === "pickup" ? "Tienda Central" : zone.trim(),
+          mapsUrl: deliveryType === "pickup" ? null : mapsUrl.trim() || null,
+          deliveryDate,
+          deliveryTime: deliveryTime.trim() || "Por coordinar",
+          arrangementName: cart.map((c) => `${c.qty}x ${c.name}`).join(" + ") || "Arreglo Floral",
+          deliveryFee: deliveryType === "pickup" ? 0 : numDeliveryFee,
+          dedicationMessage: dedicationMessage.trim(),
+          paymentMethod,
+        }}
+      />
     </div>
   );
 }

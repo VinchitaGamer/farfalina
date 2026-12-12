@@ -23,9 +23,12 @@ import {
   Edit2,
   Trash2,
   Copy,
-  ExternalLink
+  ExternalLink,
+  Archive,
+  ArchiveRestore,
+  Receipt
 } from "lucide-react";
-import { getOrdersAction, updateOrderStatusAction, deleteOrderAction } from "@/app/actions/logistics";
+import { getOrdersAction, updateOrderStatusAction, deleteOrderAction, toggleArchiveOrdersAction } from "@/app/actions/logistics";
 import {
   formatCurrency,
   getBoliviaDateStr,
@@ -37,6 +40,7 @@ import { buildDeliveryWhatsAppMessage } from "@/lib/delivery-whatsapp";
 import { toast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import EditOrderModal from "./edit-order-modal";
+import DeliveryTicketModal from "./delivery-ticket-modal";
 
 interface OrderDeliveryItem {
   id: string;
@@ -57,6 +61,7 @@ interface OrderDeliveryItem {
   total: number;
   paymentMethod?: string;
   dedicationMessage: string;
+  isArchived?: boolean;
   recipeItems?: {
     id: string;
     quantityNeeded: number;
@@ -88,7 +93,9 @@ export default function OrdersView() {
   const [loading, setLoading] = useState(true);
   const [selectedOrder, setSelectedOrder] = useState<OrderDeliveryItem | null>(null);
   const [editingOrder, setEditingOrder] = useState<OrderDeliveryItem | null>(null);
+  const [thermalOrder, setThermalOrder] = useState<OrderDeliveryItem | null>(null);
   const [mobileKanbanStage, setMobileKanbanStage] = useState<"En preparación" | "En camino" | "Entregado">("En preparación");
+  const [entregadoFilter, setEntregadoFilter] = useState<"7d" | "30d" | "all" | "archived">("30d");
 
   // Month navigation for Monthly Calendar (anchored to Bolivia date)
   const [currentDate, setCurrentDate] = useState(() => {
@@ -145,6 +152,17 @@ export default function OrdersView() {
       loadOrders();
     } else {
       toast.error(res.error || "No se pudo eliminar el pedido");
+    }
+  };
+
+  const handleToggleArchive = async (ids: string[], archive: boolean) => {
+    if (ids.length === 0) return;
+    const res = await toggleArchiveOrdersAction(ids, archive);
+    if (res.success) {
+      toast.success(archive ? `${ids.length} pedido(s) archivado(s)` : "Pedido restaurado al tablero");
+      loadOrders();
+    } else {
+      toast.error(res.error || "No se pudo actualizar el archivo");
     }
   };
 
@@ -592,7 +610,17 @@ export default function OrdersView() {
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6">
             {(["En preparación", "En camino", "Entregado"] as const).map((columnStatus) => {
-              const columnOrders = orders.filter((o) => o.status === columnStatus);
+              const rawColumnOrders = orders.filter((o) => o.status === columnStatus);
+              const columnOrders =
+                columnStatus !== "Entregado"
+                  ? rawColumnOrders
+                  : rawColumnOrders.filter((o) => {
+                      if (entregadoFilter === "archived") return Boolean(o.isArchived);
+                      if (o.isArchived) return false;
+                      if (entregadoFilter === "all") return true;
+                      const daysAgo = diffBoliviaCalendarDays(todayYmd, o.deliveryDate);
+                      return entregadoFilter === "7d" ? daysAgo <= 7 : daysAgo <= 30;
+                    });
               const isMobileActive = mobileKanbanStage === columnStatus;
               return (
                 <div
@@ -601,22 +629,52 @@ export default function OrdersView() {
                     isMobileActive ? "block" : "hidden md:block"
                   }`}
                 >
-                  <div className="flex items-center justify-between pb-2 border-b border-warm-200">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`h-2.5 w-2.5 rounded-full ${
-                          columnStatus === "En preparación"
-                            ? "bg-amber-500"
-                            : columnStatus === "En camino"
-                            ? "bg-blue-500"
-                            : "bg-emerald-500"
-                        }`}
-                      />
-                      <h3 className="font-bold text-xs text-warm-900">{columnStatus}</h3>
+                  <div className="space-y-2 pb-2 border-b border-warm-200">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`h-2.5 w-2.5 rounded-full ${
+                            columnStatus === "En preparación"
+                              ? "bg-amber-500"
+                              : columnStatus === "En camino"
+                              ? "bg-blue-500"
+                              : "bg-emerald-500"
+                          }`}
+                        />
+                        <h3 className="font-bold text-xs text-warm-900">{columnStatus}</h3>
+                      </div>
+                      <span className="px-2 py-0.5 bg-warm-100 text-warm-700 rounded text-[10px] font-bold">
+                        {columnOrders.length}
+                      </span>
                     </div>
-                    <span className="px-2 py-0.5 bg-warm-100 text-warm-700 rounded text-[10px] font-bold">
-                      {columnOrders.length}
-                    </span>
+                    {columnStatus === "Entregado" && (
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          value={entregadoFilter}
+                          onChange={(e) => setEntregadoFilter(e.target.value as "7d" | "30d" | "all" | "archived")}
+                          aria-label="Filtrar entregados"
+                          className="flex-1 px-2 py-1 rounded-lg border border-warm-200 bg-warm-50 text-[10px] font-bold text-warm-700"
+                        >
+                          <option value="7d">Últimos 7 días</option>
+                          <option value="30d">Últimos 30 días</option>
+                          <option value="all">Todos activos</option>
+                          <option value="archived">
+                            Archivados ({rawColumnOrders.filter((o) => o.isArchived).length})
+                          </option>
+                        </select>
+                        {entregadoFilter !== "archived" && columnOrders.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleArchive(columnOrders.map((o) => o.id), true)}
+                            className="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[10px] font-bold inline-flex items-center gap-1"
+                            title="Archivar todos los entregados visibles"
+                          >
+                            <Archive className="h-3 w-3" />
+                            <span>Archivar</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <div className="space-y-3">
@@ -704,15 +762,24 @@ export default function OrdersView() {
 
                           {/* Actions with >= 44x44px touch targets */}
                           <div className="pt-2 border-t border-warm-100 flex flex-col gap-2">
-                            <div className="grid grid-cols-2 gap-2">
+                            <div className="grid grid-cols-3 gap-1.5">
                               <button
                                 type="button"
                                 onClick={() => handleCopyDelivery(order)}
-                                className="min-h-[44px] py-2 px-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 border border-emerald-200 active:scale-95 touch-manipulation"
+                                className="min-h-[40px] py-1.5 px-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-xl text-[11px] font-bold transition-all flex items-center justify-center gap-1 border border-emerald-200 active:scale-95 touch-manipulation"
                                 title="Copiar datos de entrega listos para WhatsApp"
                               >
-                                <Copy className="h-3.5 w-3.5" />
-                                <span>Copiar Delivery</span>
+                                <Copy className="h-3.5 w-3.5 shrink-0" />
+                                <span className="truncate">Copiar</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setThermalOrder(order)}
+                                className="min-h-[40px] py-1.5 px-2 bg-warm-100 hover:bg-warm-200 text-warm-900 rounded-xl text-[11px] font-bold transition-all flex items-center justify-center gap-1 border border-warm-300 active:scale-95 touch-manipulation"
+                                title="Imprimir Ticket Térmico de Delivery para conductor"
+                              >
+                                <Receipt className="h-3.5 w-3.5 text-terracotta-600 shrink-0" />
+                                <span className="truncate">Ticket</span>
                               </button>
                               <button
                                 onClick={() =>
@@ -720,20 +787,20 @@ export default function OrdersView() {
                                     client: order.clientName,
                                     recipient: order.recipientName,
                                     message: order.dedicationMessage,
-                                    date: `${new Date(order.deliveryDate).toLocaleDateString()} - ${order.deliveryTime}`,
+                                    date: `${formatDateBolivia(order.deliveryDate)} - ${order.deliveryTime}`,
                                   })
                                 }
-                                className="min-h-[44px] py-2 px-2.5 bg-terracotta-50 hover:bg-terracotta-100 text-terracotta-700 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 border border-terracotta-200 active:scale-95 touch-manipulation"
+                                className="min-h-[40px] py-1.5 px-2 bg-terracotta-50 hover:bg-terracotta-100 text-terracotta-700 rounded-xl text-[11px] font-bold transition-all flex items-center justify-center gap-1 border border-terracotta-200 active:scale-95 touch-manipulation"
                               >
-                                <Printer className="h-3.5 w-3.5" />
-                                <span>Tarjeta</span>
+                                <Printer className="h-3.5 w-3.5 shrink-0" />
+                                <span className="truncate">Tarjeta</span>
                               </button>
                             </div>
 
                             <div className="flex items-center gap-1.5">
                               <button
                                 onClick={() => setEditingOrder(order)}
-                                className="flex-1 min-h-[44px] py-2 px-2.5 bg-warm-100 hover:bg-warm-200 text-warm-800 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1 border border-warm-300 active:scale-95 touch-manipulation"
+                                className="flex-1 min-h-[40px] py-1.5 px-2 bg-warm-100 hover:bg-warm-200 text-warm-800 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1 border border-warm-300 active:scale-95 touch-manipulation"
                                 title="Editar Pedido"
                               >
                                 <Edit2 className="h-3.5 w-3.5 text-warm-600" />
@@ -742,14 +809,24 @@ export default function OrdersView() {
                               <button
                                 type="button"
                                 onClick={() => setSelectedOrder(order)}
-                                className="flex-1 min-h-[44px] py-2 px-2.5 bg-white hover:bg-warm-50 text-warm-800 rounded-xl text-xs font-bold transition-all flex items-center justify-center border border-warm-200 active:scale-95 touch-manipulation"
+                                className="flex-1 min-h-[40px] py-1.5 px-2 bg-white hover:bg-warm-50 text-warm-800 rounded-xl text-xs font-bold transition-all flex items-center justify-center border border-warm-200 active:scale-95 touch-manipulation"
                               >
                                 Detalle
                               </button>
+                              {columnStatus === "Entregado" && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleArchive([order.id], !order.isArchived)}
+                                  className="min-h-[40px] min-w-[40px] px-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-xl text-xs font-bold transition-all flex items-center justify-center border border-emerald-200"
+                                  title={order.isArchived ? "Restaurar al tablero" : "Archivar pedido finalizado"}
+                                >
+                                  {order.isArchived ? <ArchiveRestore className="h-4 w-4" /> : <Archive className="h-4 w-4" />}
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => handleDeleteOrder(order)}
-                                className="min-h-[44px] min-w-[44px] px-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-bold transition-all flex items-center justify-center border border-rose-200 active:scale-95 touch-manipulation"
+                                className="min-h-[40px] min-w-[40px] px-2 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-bold transition-all flex items-center justify-center border border-rose-200 active:scale-95 touch-manipulation"
                                 title="Eliminar este pedido de la base de datos"
                               >
                                 <Trash2 className="h-4 w-4" />
@@ -1274,6 +1351,15 @@ export default function OrdersView() {
                   <Copy className="h-3.5 w-3.5" />
                   <span>Copiar Delivery</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setThermalOrder(selectedOrder)}
+                  className="px-3.5 py-2 bg-warm-100 hover:bg-warm-200 text-warm-900 rounded-xl text-xs font-bold border border-warm-300 transition-all flex items-center gap-1.5"
+                  title="Imprimir Ticket Térmico de Delivery"
+                >
+                  <Receipt className="h-3.5 w-3.5 text-terracotta-600" />
+                  <span>Imprimir Ticket Delivery</span>
+                </button>
               </div>
 
               <div className="flex items-center gap-2">
@@ -1306,6 +1392,13 @@ export default function OrdersView() {
         onClose={() => setEditingOrder(null)}
         order={editingOrder}
         onSaved={loadOrders}
+      />
+
+      {/* THERMAL DELIVERY TICKET MODAL */}
+      <DeliveryTicketModal
+        isOpen={thermalOrder !== null}
+        onClose={() => setThermalOrder(null)}
+        order={thermalOrder}
       />
     </div>
   );

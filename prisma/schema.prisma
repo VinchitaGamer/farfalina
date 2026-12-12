@@ -181,6 +181,7 @@ model OrderDelivery {
   paymentMethod      String            @default("Efectivo") // Efectivo, QR, Tarjeta
   dedicationMessage  String
   linkedTicketNumber String?
+  isArchived         Boolean           @default(false)
   createdAt          DateTime          @default(now())
   recipeItems        OrderRecipeItem[]
 }
@@ -268,11 +269,13 @@ model Dress {
   category          String?         @default("Gala") // Gala, Novia, Quinceañera, Coctel, Graduación
   imageUrl          String?         // URL foto de la prenda
   baseRentalPrice   Float           @default(450.0) // Precio base de renta
+  salePrice         Float?          // Precio de venta opcional (si está disponible para venta)
+  useDynamicPricing Boolean         @default(true)  // true = aplica depreciación por usos; false = precio fijo manual
   acquisitionCost   Float
   timesUsed         Int             @default(0)
   condition         String          @default("Excelente") // Excelente, Bueno, Requiere Mantenimiento
   requiredGuarantee Float
-  status            String          @default("Disponible") // Disponible, Reservado, En Uso, En Lavandería
+  status            String          @default("Disponible") // Disponible, Reservado, En Uso, En Lavandería, Vendido
   color             String
   createdAt         DateTime        @default(now())
   updatedAt         DateTime        @updatedAt
@@ -282,6 +285,7 @@ model Dress {
 model RentalBooking {
   id               String              @id @default(cuid())
   contractNumber   String              @unique
+  transactionType  String              @default("Alquiler") // Alquiler, Venta
   clientName       String
   clientPhone      String?
   dressId          String
@@ -294,6 +298,9 @@ model RentalBooking {
   rentalPrice      Float
   guaranteeAmount  Float
   penaltyFee       Float               @default(0.0)
+  laundryCost      Float               @default(0.0)
+  costSnapshot     Float               @default(0.0)
+  isArchived       Boolean             @default(false)
   paymentMethod    String              @default("Efectivo") // Efectivo, QR, Tarjeta
   rentalStatus     String              @default("Reservado") // Reservado, En Prueba, Entregado, Devuelto / Revisión, En Lavandería, Finalizado
   guaranteeStatus  String              @default("En Custodia") // En Custodia, Devuelta, Retenida Parcial, Retenida Total
