@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { useAppStore } from "@/store/app-store";
-import { Truck, Receipt, Tag, Plus, ShieldCheck, X, Package, Calculator, Save } from "lucide-react";
+import { Truck, Receipt, Tag, Plus, ShieldCheck, X, Package, Calculator, Save, Printer, FileText } from "lucide-react";
 import { toast } from "@/components/ui/toast";
 import { formatCurrency, getBoliviaDateStr, extractCalendarDateStr, formatDateBolivia } from "@/lib/utils";
 
@@ -23,6 +23,7 @@ import PosShiftDrawer from "./pos/pos-shift-drawer";
 
 import ChatOrderDrawer from "./chat-order-drawer";
 import StockAnalyticsModal from "./stock-analytics-modal";
+import DeliveryTicketModal, { DeliveryThermalOrder, ThermalTicketMode } from "./delivery-ticket-modal";
 import type { CashRegisterShift } from "@prisma/client";
 
 export default function PosView() {
@@ -49,6 +50,8 @@ export default function PosView() {
   const [stockAnalyticsModalOpen, setStockAnalyticsModalOpen] = useState(false);
   const [posOrdersModalOpen, setPosOrdersModalOpen] = useState(false);
   const [posOrders, setPosOrders] = useState<any[]>([]);
+  const [posThermalOrder, setPosThermalOrder] = useState<DeliveryThermalOrder | null>(null);
+  const [posThermalMode, setPosThermalMode] = useState<ThermalTicketMode>("internal");
   const [manualTicketOpen, setManualTicketOpen] = useState(false);
 
   // Create / Edit Ingredient Modal State
@@ -760,11 +763,34 @@ export default function PosView() {
                       <span>{ord.arrangementName}</span>
                       <span className="font-semibold">{ord.status}</span>
                     </div>
-                    <div className="flex justify-between text-[10px] text-warm-500 pt-0.5 border-t border-warm-200/60">
+                    <div className="flex justify-between items-center text-[10px] text-warm-500 pt-1 border-t border-warm-200/60 gap-2 flex-wrap">
                       <span>
                         Entrega: <strong>{formatDateBolivia(ord.deliveryDate)}</strong> · {ord.deliveryTime || "Por coordinar"}
                       </span>
-                      <span>{ord.zone || "Tienda Central"} · {ord.paymentMethod}</span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPosThermalMode("driver");
+                            setPosThermalOrder(ord);
+                          }}
+                          className="px-2 py-0.5 bg-white hover:bg-warm-100 text-warm-800 border border-warm-300 rounded-md font-bold inline-flex items-center gap-1"
+                        >
+                          <Printer className="h-3 w-3 text-terracotta-600" />
+                          <span>Ticket Móvil</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPosThermalMode("internal");
+                            setPosThermalOrder(ord);
+                          }}
+                          className="px-2 py-0.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-md font-bold inline-flex items-center gap-1"
+                        >
+                          <FileText className="h-3 w-3 text-amber-700" />
+                          <span>Ficha Interna</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ))
@@ -773,6 +799,13 @@ export default function PosView() {
           </div>
         </div>
       )}
+
+      <DeliveryTicketModal
+        isOpen={posThermalOrder !== null}
+        onClose={() => setPosThermalOrder(null)}
+        order={posThermalOrder}
+        initialMode={posThermalMode}
+      />
     </div>
   );
 }

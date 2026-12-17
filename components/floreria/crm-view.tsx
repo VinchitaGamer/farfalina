@@ -30,7 +30,7 @@ import {
   deleteSpecialEventAction,
 } from "@/app/actions/crm";
 import { formatCurrency, getBoliviaDateStr, extractCalendarDateStr, formatDateBolivia } from "@/lib/utils";
-import { formatWhatsAppPhoneBolivia } from "@/lib/crm-utils";
+import { formatWhatsAppPhoneBolivia, formatCRMContactDisplay } from "@/lib/crm-utils";
 import { toast } from "@/components/ui/toast";
 import ContentCampaignModal, { ContentCampaignItem } from "./content-campaign-modal";
 import LoyaltyConfigModal from "./loyalty-config-modal";
@@ -167,7 +167,7 @@ export default function CrmView() {
   const openEditClientModal = (c: CRMClientItem) => {
     setEditingClient(c);
     setClientFormName(c.name);
-    setClientFormPhone(c.phone);
+    setClientFormPhone(c.phone.startsWith("S/T:") ? "" : formatCRMContactDisplay(c.phone));
     setClientFormFlower(c.favoriteFlower || "");
     setClientFormNotes(c.notes || "");
     setClientModalOpen(true);
@@ -176,8 +176,8 @@ export default function CrmView() {
   const handleSaveClient = async (e: React.FormEvent) => {
     e.preventDefault();
     if (savingClient) return;
-    if (!clientFormName.trim() || !clientFormPhone.trim()) {
-      toast.error("Completa el nombre y el teléfono del cliente");
+    if (!clientFormName.trim()) {
+      toast.error("Ingresa el nombre del cliente");
       return;
     }
     setSavingClient(true);
@@ -801,7 +801,9 @@ export default function CrmView() {
                         </div>
                         <div className="min-w-0">
                           <h4 className="font-bold text-xs sm:text-sm text-warm-900 break-words">{c.name}</h4>
-                          <p className="text-[11px] text-warm-500 font-mono break-all">Tel: {c.phone}</p>
+                          <p className="text-[11px] text-warm-500 font-mono break-all">
+                            Contacto: {formatCRMContactDisplay(c.phone)}
+                          </p>
                         </div>
                       </div>
 

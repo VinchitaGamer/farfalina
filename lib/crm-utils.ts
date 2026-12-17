@@ -70,3 +70,41 @@ export function buildPhoneLookupCandidates(rawPhone?: string | null): string[] {
   }
   return Array.from(candidates);
 }
+
+/**
+ * Detecta si el nombre ingresado corresponde a un marcador genérico de venta rápida
+ * que NO debe crear un perfil individual en el Directorio de Fidelización cuando no hay teléfono.
+ */
+export function isGenericWalkInName(rawName?: string | null): boolean {
+  const trimmed = (rawName || "").trim();
+  if (!trimmed || trimmed.length < 2) return true;
+  return /^(cliente(\s+(mostrador|pos|general|farfalina|carissma|ocasional|pedidos\s*ya))?|mostrador|anonimo|anónimo|consumidor\s*final|s\/n)$/i.test(
+    trimmed
+  );
+}
+
+/**
+ * Construye un identificador único de contacto para CRMClient cuando el cliente compró
+ * por POS, Instagram o mostrador sin dejar un número telefónico de >= 6 dígitos.
+ */
+export function buildFallbackCRMContactKey(rawContact?: string | null, cleanName?: string | null): string {
+  const raw = (rawContact || "").trim();
+  const safeName = (cleanName || "Cliente").trim().replace(/\s+/g, " ");
+  if (raw && !/^\d+$/.test(raw)) {
+    return `RED: ${raw} (${safeName})`;
+  }
+  return `S/T: ${safeName}`;
+}
+
+/**
+ * Formatea el campo phone/contacto de CRMClient para mostrarlo de forma legible en UI.
+ */
+export function formatCRMContactDisplay(phone?: string | null): string {
+  const val = (phone || "").trim();
+  if (!val) return "Sin teléfono";
+  if (val.startsWith("S/T:")) return "Sin teléfono registrado";
+  if (val.startsWith("RED:")) {
+    return val.replace(/^RED:\s*/, "").replace(/\s*\([^)]+\)$/, "").trim() || "Red social";
+  }
+  return val;
+}

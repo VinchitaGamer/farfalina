@@ -3,7 +3,7 @@
 import { prisma } from "@/lib/db";
 import { z } from "zod";
 import { ActionResponse } from "@/types/action-response";
-import { buildPhoneLookupCandidates } from "@/lib/crm-utils";
+import { buildPhoneLookupCandidates, buildFallbackCRMContactKey } from "@/lib/crm-utils";
 import { parseBoliviaNoonUtc } from "@/lib/utils";
 
 // -------------------------------------------------------------
@@ -15,7 +15,7 @@ export type CRMEnvironment = z.infer<typeof EnvironmentEnum>;
 
 const CreateClientSchema = z.object({
   name: z.string().min(2, "El nombre es requerido"),
-  phone: z.string().min(6, "El teléfono es requerido"),
+  phone: z.string().optional().default(""),
   environment: EnvironmentEnum.optional().default("farfalina"),
   favoriteFlower: z.string().optional(),
   notes: z.string().optional(),
@@ -26,7 +26,7 @@ export type CreateClientInput = z.input<typeof CreateClientSchema>;
 const UpdateClientSchema = z.object({
   id: z.string().min(1, "ID requerido"),
   name: z.string().min(2, "El nombre es requerido"),
-  phone: z.string().min(6, "El teléfono es requerido"),
+  phone: z.string().optional().default(""),
   favoriteFlower: z.string().optional(),
   notes: z.string().optional(),
 });
@@ -241,28 +241,32 @@ export async function createCRMClientAction(rawInput: CreateClientInput): Promis
     }
 
     const { name, phone, environment, favoriteFlower, notes } = parsed.data;
-    const cleanPhone = phone.replace(/\D/g, "");
-    if (!cleanPhone || cleanPhone.length < 6) {
-      return {
-        success: false,
-        error: "El número de teléfono debe contener al menos 6 dígitos.",
-        code: "INVALID_PHONE",
-      };
-    }
+    const cleanPhone = (phone || "").replace(/\D/g, "");
+    const hasValidPhone = cleanPhone.length >= 6;
+    const finalPhoneKey = hasValidPhone ? cleanPhone : buildFallbackCRMContactKey(phone, name.trim());
 
-    const phoneCandidates = buildPhoneLookupCandidates(cleanPhone);
-    const existing = await prisma.cRMClient.findFirst({
-      where: {
-        environment,
-        phone: { in: phoneCandidates },
-      },
-    });
+    const existing = hasValidPhone
+      ? await prisma.cRMClient.findFirst({
+          where: {
+            environment,
+            phone: { in: buildPhoneLookupCandidates(cleanPhone) },
+          },
+        })
+      : await prisma.cRMClient.findFirst({
+          where: {
+            environment,
+            name: { equals: name.trim(), mode: "insensitive" },
+          },
+        });
 
     if (existing) {
       const updated = await prisma.cRMClient.update({
         where: { id: existing.id },
         data: {
           name: name.trim(),
+          ...(hasValidPhone && (existing.phone.startsWith("S/T:") || existing.phone.startsWith("RED:"))
+            ? { phone: cleanPhone }
+            : {}),
           favoriteFlower: favoriteFlower?.trim() || existing.favoriteFlower,
           notes: notes ? (existing.notes ? `${existing.notes} | ${notes.trim()}` : notes.trim()) : existing.notes,
         },
@@ -276,7 +280,7 @@ export async function createCRMClientAction(rawInput: CreateClientInput): Promis
     const newClient = await prisma.cRMClient.create({
       data: {
         name: name.trim(),
-        phone: cleanPhone,
+        phone: finalPhoneKey,
         environment,
         favoriteFlower: favoriteFlower?.trim() || null,
         notes: notes?.trim() || null,
@@ -311,14 +315,9 @@ export async function updateCRMClientAction(rawInput: UpdateClientInput): Promis
     }
 
     const { id, name, phone, favoriteFlower, notes } = parsed.data;
-    const cleanPhone = phone.replace(/\D/g, "");
-    if (!cleanPhone || cleanPhone.length < 6) {
-      return {
-        success: false,
-        error: "El número de teléfono debe contener al menos 6 dígitos.",
-        code: "INVALID_PHONE",
-      };
-    }
+    const cleanPhone = (phone || "").replace(/\D/g, "");
+    const hasValidPhone = cleanPhone.length >= 6;
+    const finalPhoneKey = hasValidPhone ? cleanPhone : buildFallbackCRMContactKey(phone, name.trim());
 
     const currentClient = await prisma.cRMClient.findUnique({ where: { id } });
     if (!currentClient) {
@@ -333,13 +332,13 @@ export async function updateCRMClientAction(rawInput: UpdateClientInput): Promis
       where: {
         id: { not: id },
         environment: currentClient.environment,
-        phone: { in: buildPhoneLookupCandidates(cleanPhone) },
+        phone: hasValidPhone ? { in: buildPhoneLookupCandidates(cleanPhone) } : finalPhoneKey,
       },
     });
     if (duplicate) {
       return {
         success: false,
-        error: `Ya existe otro cliente registrado con ese número (${duplicate.name}).`,
+        error: `Ya existe otro cliente registrado con ese contacto (${duplicate.name}).`,
         code: "DUPLICATE_PHONE",
       };
     }
@@ -348,7 +347,7 @@ export async function updateCRMClientAction(rawInput: UpdateClientInput): Promis
       where: { id },
       data: {
         name: name.trim(),
-        phone: cleanPhone,
+        phone: finalPhoneKey,
         favoriteFlower: favoriteFlower?.trim() || null,
         notes: notes?.trim() || null,
       },

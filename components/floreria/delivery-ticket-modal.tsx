@@ -2,13 +2,16 @@
 
 import React, { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
-import { Printer, X, Copy, Check } from "lucide-react";
+import { Printer, X, Copy, Check, Truck, FileText } from "lucide-react";
 import { formatCurrency, formatDateBolivia } from "@/lib/utils";
 import { buildDeliveryWhatsAppMessage } from "@/lib/delivery-whatsapp";
 import { toast } from "@/components/ui/toast";
 
+export type ThermalTicketMode = "driver" | "internal";
+
 export interface DeliveryThermalOrder {
   orderNumber?: string;
+  status?: string | null;
   clientName: string;
   clientPhone?: string | null;
   recipientName: string;
@@ -19,20 +22,37 @@ export interface DeliveryThermalOrder {
   deliveryDate: string | Date;
   deliveryTime: string;
   arrangementName: string;
+  salePrice?: number | null;
   deliveryFee?: number | null;
+  total?: number | null;
   dedicationMessage?: string | null;
   paymentMethod?: string | null;
+  recipeItems?: {
+    id?: string;
+    quantityNeeded: number;
+    rawIngredient?: {
+      name: string;
+      unit: string;
+    } | null;
+  }[];
 }
 
 interface DeliveryTicketModalProps {
   isOpen: boolean;
   order: DeliveryThermalOrder | null;
+  initialMode?: ThermalTicketMode;
   onClose: () => void;
 }
 
-export default function DeliveryTicketModal({ isOpen, order, onClose }: DeliveryTicketModalProps) {
+export default function DeliveryTicketModal({
+  isOpen,
+  order,
+  initialMode = "driver",
+  onClose,
+}: DeliveryTicketModalProps) {
   const [mounted, setMounted] = useState(false);
   const [paperWidth, setPaperWidth] = useState<"80mm" | "58mm">("80mm");
+  const [ticketMode, setTicketMode] = useState<ThermalTicketMode>(initialMode);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -45,9 +65,24 @@ export default function DeliveryTicketModal({ isOpen, order, onClose }: Delivery
     }
   }, []);
 
+  useEffect(() => {
+    if (isOpen) {
+      setTicketMode(initialMode);
+    }
+  }, [isOpen, initialMode]);
+
   if (!isOpen || !order || !mounted) return null;
 
   const isPickup = Boolean(order.address && order.address.toLowerCase().includes("retiro en tienda"));
+  const deliveryFeeVal = Number(order.deliveryFee || 0);
+  const totalVal =
+    typeof order.total === "number" && order.total > 0
+      ? order.total
+      : Number(order.salePrice || 0) + deliveryFeeVal;
+  const netProductVal =
+    typeof order.salePrice === "number" && order.salePrice > 0
+      ? order.salePrice
+      : Math.max(0, totalVal - deliveryFeeVal);
 
   const handleWidthChange = (w: "80mm" | "58mm") => {
     setPaperWidth(w);
@@ -71,7 +106,7 @@ export default function DeliveryTicketModal({ isOpen, order, onClose }: Delivery
       deliveryDate: order.deliveryDate,
       deliveryTime: order.deliveryTime,
       arrangementName: order.arrangementName,
-      deliveryFee: order.deliveryFee || 0,
+      deliveryFee: deliveryFeeVal,
       deliveryType: isPickup ? "pickup" : "delivery",
     });
     try {
@@ -93,89 +128,220 @@ export default function DeliveryTicketModal({ isOpen, order, onClose }: Delivery
       >
         <div className="keep-print-box w-full max-w-md bg-white rounded-2xl border border-warm-200 shadow-2xl overflow-hidden print:border-none print:shadow-none print:rounded-none print:max-w-none print:w-auto">
           {/* Header (hidden in print) */}
-          <div className="flex items-center justify-between px-4 py-3 bg-warm-50 border-b border-warm-200 print:hidden">
-            <div className="flex items-center gap-2">
-              <Printer className="h-4 w-4 text-terracotta-600" />
-              <h3 className="font-bold text-xs text-warm-900">Ticket Térmico de Despacho / Delivery</h3>
-            </div>
-            <div className="flex items-center gap-1.5">
-              {(["80mm", "58mm"] as const).map((w) => (
-                <button
-                  key={w}
-                  type="button"
-                  onClick={() => handleWidthChange(w)}
-                  className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${
-                    paperWidth === w
-                      ? "bg-terracotta-600 text-white border-terracotta-600"
-                      : "bg-white text-warm-700 border-warm-300"
-                  }`}
-                >
-                  {w}
+          <div className="px-4 py-3 bg-warm-50 border-b border-warm-200 space-y-2.5 print:hidden">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Printer className="h-4 w-4 text-terracotta-600" />
+                <h3 className="font-bold text-xs text-warm-900">
+                  {ticketMode === "internal"
+                    ? "Ficha Interna del Pedido (Taller)"
+                    : "Ticket para Móvil / Radiotaxi"}
+                </h3>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {(["80mm", "58mm"] as const).map((w) => (
+                  <button
+                    key={w}
+                    type="button"
+                    onClick={() => handleWidthChange(w)}
+                    className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${
+                      paperWidth === w
+                        ? "bg-terracotta-600 text-white border-terracotta-600"
+                        : "bg-white text-warm-700 border-warm-300"
+                    }`}
+                  >
+                    {w}
+                  </button>
+                ))}
+                <button onClick={onClose} className="p-1 text-warm-400 hover:text-warm-800 rounded-lg">
+                  <X className="h-4 w-4" />
                 </button>
-              ))}
-              <button onClick={onClose} className="p-1 text-warm-400 hover:text-warm-800 rounded-lg">
-                <X className="h-4 w-4" />
+              </div>
+            </div>
+
+            {/* Dual Mode Switcher: Driver vs Internal Workshop */}
+            <div className="grid grid-cols-2 gap-1.5 bg-warm-100 p-1 rounded-xl border border-warm-200">
+              <button
+                type="button"
+                onClick={() => setTicketMode("driver")}
+                className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition-all flex items-center justify-center gap-1.5 ${
+                  ticketMode === "driver"
+                    ? "bg-white text-terracotta-700 shadow-sm"
+                    : "text-warm-600 hover:text-warm-900"
+                }`}
+              >
+                <Truck className="h-3.5 w-3.5" />
+                <span>Ticket Móvil / Taxi</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTicketMode("internal")}
+                className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition-all flex items-center justify-center gap-1.5 ${
+                  ticketMode === "internal"
+                    ? "bg-white text-terracotta-700 shadow-sm"
+                    : "text-warm-600 hover:text-warm-900"
+                }`}
+              >
+                <FileText className="h-3.5 w-3.5" />
+                <span>Ficha Interna (Taller)</span>
               </button>
             </div>
           </div>
 
           {/* Thermal Ticket Sheet */}
-          <div className="p-4 flex justify-center bg-warm-100/50 print:p-0 print:bg-white">
+          <div className="p-4 flex justify-center bg-warm-100/50 max-h-[70dvh] overflow-y-auto print:max-h-none print:overflow-visible print:p-0 print:bg-white">
             <div
               id="printable-delivery-thermal"
               style={{ width: paperWidth === "58mm" ? "56mm" : "76mm" }}
               className="bg-white text-black font-mono text-[11px] leading-tight p-3 border border-dashed border-warm-300 print:border-none print:p-1 space-y-2"
             >
-              <div className="text-center border-b border-dashed border-black pb-1.5">
-                <p className="font-extrabold text-xs uppercase tracking-wide">FARFALINA — DESPACHO</p>
-                {order.orderNumber && <p className="font-bold text-xs">{order.orderNumber}</p>}
-                <p className="text-[10px]">
-                  {formatDateBolivia(order.deliveryDate)} · {order.deliveryTime || "Por coordinar"}
-                </p>
-              </div>
+              {ticketMode === "driver" ? (
+                <>
+                  {/* MODO 1: GUÍA RÁPIDA PARA CONDUCTOR / RADIOTAXI */}
+                  <div className="text-center border-b border-dashed border-black pb-1.5">
+                    <p className="font-extrabold text-xs uppercase tracking-wide">
+                      FARFALINA — GUÍA MÓVIL
+                    </p>
+                    {order.orderNumber && <p className="font-bold text-xs">{order.orderNumber}</p>}
+                    <p className="text-[11px] font-extrabold mt-0.5">
+                      {formatDateBolivia(order.deliveryDate)} · {order.deliveryTime || "Por coordinar"}
+                    </p>
+                  </div>
 
-              <div className="space-y-1 border-b border-dashed border-black pb-1.5">
-                <p className="text-[10px] uppercase font-bold">DESTINATARIO:</p>
-                <p className="font-extrabold text-xs break-words">{order.recipientName || order.clientName}</p>
-                {order.recipientPhone && (
-                  <p className="font-bold text-xs">TEL: {order.recipientPhone}</p>
-                )}
-              </div>
+                  <div className="space-y-1 border-b border-dashed border-black pb-1.5">
+                    <p className="text-[10px] uppercase font-bold">PARA (QUIÉN RECIBE):</p>
+                    <p className="font-extrabold text-sm break-words">
+                      {order.recipientName || order.clientName}
+                    </p>
+                    {order.recipientPhone && (
+                      <p className="font-extrabold text-xs">TEL: {order.recipientPhone}</p>
+                    )}
+                  </div>
 
-              <div className="space-y-1 border-b border-dashed border-black pb-1.5">
-                <p className="text-[10px] uppercase font-bold">
-                  {isPickup ? "MODALIDAD:" : "DIRECCIÓN DE ENTREGA:"}
-                </p>
-                <p className="font-bold break-words">
-                  {isPickup ? "RECOGER EN TIENDA" : order.address}
-                </p>
-                {!isPickup && order.zone && <p className="break-words">ZONA: {order.zone}</p>}
-                {!isPickup && order.mapsUrl && (
-                  <p className="text-[9px] break-all">MAPS: {order.mapsUrl}</p>
-                )}
-              </div>
+                  <div className="space-y-1 border-b border-dashed border-black pb-1.5">
+                    <p className="text-[10px] uppercase font-bold">
+                      {isPickup ? "MODALIDAD:" : "DIRECCIÓN EXACTA DE ENTREGA:"}
+                    </p>
+                    <p className="font-extrabold text-xs break-words">
+                      {isPickup ? "RECOGER EN TIENDA CENTRAL" : order.address}
+                    </p>
+                    {!isPickup && order.zone && (
+                      <p className="font-bold break-words">ZONA: {order.zone}</p>
+                    )}
+                    {!isPickup && order.mapsUrl && (
+                      <p className="text-[9px] break-all">MAPS: {order.mapsUrl}</p>
+                    )}
+                  </div>
 
-              <div className="space-y-1 border-b border-dashed border-black pb-1.5">
-                <p className="text-[10px] uppercase font-bold">PEDIDO / ARREGLO:</p>
-                <p className="font-bold break-words">{order.arrangementName}</p>
-                {!isPickup && (
-                  <p className="font-bold">
-                    TARIFA DELIVERY: {formatCurrency(order.deliveryFee || 0)}
-                  </p>
-                )}
-              </div>
+                  <div className="space-y-1 border-b border-dashed border-black pb-1.5">
+                    <p className="text-[10px] uppercase font-bold">DE PARTE DE (QUIÉN ENVÍA):</p>
+                    <p className="font-bold break-words">{order.clientName}</p>
+                    {order.clientPhone && <p>TEL CLIENTE: {order.clientPhone}</p>}
+                  </div>
 
-              <div className="text-[10px] space-y-0.5">
-                <p>ENVÍA: {order.clientName}</p>
-                {order.clientPhone && <p>CONTACTO CLIENTE: {order.clientPhone}</p>}
-                {order.dedicationMessage?.trim() && (
-                  <p>TARJETA: SÍ (Adjuntar sobre)</p>
-                )}
-              </div>
+                  <div className="text-[10px] space-y-0.5">
+                    {!isPickup && (
+                      <p className="font-extrabold text-xs">
+                        TARIFA DELIVERY:{" "}
+                        {deliveryFeeVal > 0 ? formatCurrency(deliveryFeeVal) : "Pago directo / 0 Bs"}
+                      </p>
+                    )}
+                    <p className="font-bold">
+                      SOBRE / TARJETA: {order.dedicationMessage?.trim() ? "SÍ (Adjuntar)" : "NO"}
+                    </p>
+                  </div>
 
-              <div className="pt-3 text-center text-[9px] border-t border-dashed border-black">
-                Entregar con cuidado · Flores frescas
-              </div>
+                  <div className="pt-2.5 text-center text-[9px] border-t border-dashed border-black">
+                    Entregar con cuidado · Flores frescas
+                  </div>
+                </>
+              ) : (
+                <>
+                  {/* MODO 2: FICHA INTERNA COMPLETA DE TALLER ("PARA NOSOTRAS") */}
+                  <div className="text-center border-b border-dashed border-black pb-1.5 space-y-0.5">
+                    <p className="font-extrabold text-xs uppercase tracking-wide">
+                      FARFALINA — FICHA INTERNA
+                    </p>
+                    {order.orderNumber && <p className="font-bold text-xs">{order.orderNumber}</p>}
+                    <p className="text-[10px] font-bold uppercase">
+                      {isPickup ? "[ RETIRO EN TIENDA ]" : "[ ENVÍO A DOMICILIO ]"}
+                      {order.status ? ` · ${order.status.toUpperCase()}` : ""}
+                    </p>
+                    <p className="text-[11px] font-extrabold">
+                      {formatDateBolivia(order.deliveryDate)} · {order.deliveryTime || "Por coordinar"}
+                    </p>
+                  </div>
+
+                  <div className="space-y-1 border-b border-dashed border-black pb-1.5">
+                    <p className="text-[10px] uppercase font-bold">ARREGLO / PEDIDO A PREPARAR:</p>
+                    <p className="font-extrabold text-xs break-words">{order.arrangementName}</p>
+                    {order.recipeItems && order.recipeItems.length > 0 && (
+                      <div className="text-[10px] pt-0.5 space-y-0.5">
+                        {order.recipeItems.map((r, idx) => (
+                          <p key={r.id || idx}>
+                            - {r.quantityNeeded} {r.rawIngredient?.unit || "u"}{" "}
+                            {r.rawIngredient?.name || "Insumo"}
+                          </p>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-0.5 border-b border-dashed border-black pb-1.5">
+                    <p className="text-[10px] uppercase font-bold">CLIENTE (COMPRADOR):</p>
+                    <p className="font-bold break-words">{order.clientName}</p>
+                    {order.clientPhone && <p>TEL: {order.clientPhone}</p>}
+                  </div>
+
+                  <div className="space-y-0.5 border-b border-dashed border-black pb-1.5">
+                    <p className="text-[10px] uppercase font-bold">DESTINATARIO & ENTREGA:</p>
+                    <p className="font-bold break-words">{order.recipientName || order.clientName}</p>
+                    {order.recipientPhone && <p>TEL RECIBE: {order.recipientPhone}</p>}
+                    <p className="break-words">
+                      {isPickup ? "LUGAR: Retiro en Tienda Central" : `DIR: ${order.address}`}
+                    </p>
+                    {!isPickup && order.zone && <p className="break-words">ZONA: {order.zone}</p>}
+                  </div>
+
+                  <div className="space-y-0.5 border-b border-dashed border-black pb-1.5">
+                    <p className="text-[10px] uppercase font-bold">TARJETA DEDICATORIA:</p>
+                    {order.dedicationMessage?.trim() ? (
+                      <p className="italic break-words whitespace-pre-wrap">
+                        &ldquo;{order.dedicationMessage.trim()}&rdquo;
+                      </p>
+                    ) : (
+                      <p className="text-[10px]">Sin mensaje dedicatorio.</p>
+                    )}
+                  </div>
+
+                  <div className="space-y-0.5 text-[10px]">
+                    <div className="flex justify-between">
+                      <span>MÉTODO PAGO:</span>
+                      <span className="font-bold">{order.paymentMethod || "Efectivo"}</span>
+                    </div>
+                    {totalVal > 0 && (
+                      <>
+                        <div className="flex justify-between">
+                          <span>MONTO ARREGLO:</span>
+                          <span className="font-bold">{formatCurrency(netProductVal)}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>DELIVERY:</span>
+                          <span>{formatCurrency(deliveryFeeVal)}</span>
+                        </div>
+                        <div className="flex justify-between font-extrabold text-xs border-t border-dashed border-black pt-1 mt-1">
+                          <span>TOTAL COBRADO:</span>
+                          <span>{formatCurrency(totalVal)}</span>
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  <div className="pt-2 text-center text-[9px] border-t border-dashed border-black">
+                    Respaldo Físico Taller · Florería Farfalina
+                  </div>
+                </>
+              )}
             </div>
           </div>
 
@@ -203,7 +369,9 @@ export default function DeliveryTicketModal({ isOpen, order, onClose }: Delivery
                 className="px-4 py-2 bg-terracotta-600 hover:bg-terracotta-700 text-white rounded-xl text-xs font-bold shadow-warm inline-flex items-center gap-1.5"
               >
                 <Printer className="h-3.5 w-3.5" />
-                <span>Imprimir Ticket</span>
+                <span>
+                  {ticketMode === "internal" ? "Imprimir Ficha" : "Imprimir Ticket"}
+                </span>
               </button>
             </div>
           </div>

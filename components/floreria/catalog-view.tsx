@@ -25,13 +25,16 @@ import {
   Check,
   ExternalLink,
   Printer,
+  FileText,
 } from "lucide-react";
 import { getArrangementsAction } from "@/app/actions/arrangements";
 import { createUnifiedTicketAction } from "@/app/actions/logistics";
+import { searchCRMClientsAction } from "@/app/actions/crm";
 import NewArrangementModal from "./new-arrangement-modal";
 import EditArrangementModal from "./edit-arrangement-modal";
-import DeliveryTicketModal from "./delivery-ticket-modal";
+import DeliveryTicketModal, { ThermalTicketMode } from "./delivery-ticket-modal";
 import { formatCurrency, getBoliviaDateStr } from "@/lib/utils";
+import { formatCRMContactDisplay } from "@/lib/crm-utils";
 import { buildDeliveryWhatsAppMessage } from "@/lib/delivery-whatsapp";
 import { toast } from "@/components/ui/toast";
 
@@ -84,6 +87,9 @@ export default function CatalogView() {
   // Unified Checkout Modal State (preserved across modal close/reopen so user never loses typed info)
   const [checkoutModalOpen, setCheckoutModalOpen] = useState(false);
   const [thermalPreviewOpen, setThermalPreviewOpen] = useState(false);
+  const [thermalPreviewMode, setThermalPreviewMode] = useState<ThermalTicketMode>("driver");
+  const [crmSuggestions, setCrmSuggestions] = useState<Array<{ id: string; name: string; phone: string; loyaltyTier?: string; purchaseCount?: number }>>([]);
+  const [showCrmSuggestions, setShowCrmSuggestions] = useState(false);
   const [deliveryType, setDeliveryType] = useState<"delivery" | "pickup">("pickup");
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
@@ -732,30 +738,70 @@ export default function CatalogView() {
                 )}
               </div>
 
-              {/* Section 1: Customer Info (Optional for fast walk-in sales) */}
+              {/* Section 1: Customer Info with CRM Autocomplete */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
+                <div className="space-y-1 relative">
                   <label className="text-xs font-bold text-warm-800 flex items-center gap-1">
-                    <User className="h-3.5 w-3.5 text-terracotta-600" /> Nombre del Cliente (Opcional)
+                    <User className="h-3.5 w-3.5 text-terracotta-600" /> Nombre del Cliente (CRM / Opcional)
                   </label>
                   <input
                     type="text"
                     value={customerName}
-                    onChange={(e) => setCustomerName(e.target.value)}
-                    placeholder="Opcional (ej: Cliente Mostrador)"
+                    onChange={async (e) => {
+                      const val = e.target.value;
+                      setCustomerName(val);
+                      if (val.trim().length >= 2) {
+                        const res = await searchCRMClientsAction(val.trim(), "farfalina");
+                        if (res.success && Array.isArray(res.data)) {
+                          setCrmSuggestions(res.data as Array<{ id: string; name: string; phone: string; loyaltyTier?: string; purchaseCount?: number }>);
+                          setShowCrmSuggestions(res.data.length > 0);
+                        }
+                      } else {
+                        setCrmSuggestions([]);
+                        setShowCrmSuggestions(false);
+                      }
+                    }}
+                    onFocus={() => {
+                      if (crmSuggestions.length > 0) setShowCrmSuggestions(true);
+                    }}
+                    placeholder="Nombre (o busca cliente frecuente)..."
                     className="w-full p-2.5 bg-warm-50 border border-warm-200 rounded-xl text-xs font-medium text-warm-900"
                   />
+                  {showCrmSuggestions && crmSuggestions.length > 0 && (
+                    <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-white border border-warm-200 rounded-xl shadow-xl overflow-hidden max-h-40 overflow-y-auto divide-y divide-warm-100">
+                      {crmSuggestions.map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => {
+                            setCustomerName(c.name);
+                            setCustomerPhone(c.phone.startsWith("S/T:") ? "" : formatCRMContactDisplay(c.phone));
+                            setShowCrmSuggestions(false);
+                          }}
+                          className="w-full text-left p-2 hover:bg-terracotta-50 flex items-center justify-between text-xs"
+                        >
+                          <div>
+                            <p className="font-bold text-warm-900">{c.name}</p>
+                            <p className="text-[10px] text-warm-500 font-mono">{formatCRMContactDisplay(c.phone)}</p>
+                          </div>
+                          <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-amberGold-100 text-amberGold-800">
+                            {c.loyaltyTier || "Bronce"} · {c.purchaseCount || 0}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="space-y-1">
                   <label className="text-xs font-bold text-warm-800 flex items-center gap-1">
-                    <Phone className="h-3.5 w-3.5 text-terracotta-600" /> Teléfono del Cliente (Opcional)
+                    <Phone className="h-3.5 w-3.5 text-terracotta-600" /> Teléfono o Red Social (Opcional)
                   </label>
                   <input
                     type="text"
                     value={customerPhone}
                     onChange={(e) => setCustomerPhone(e.target.value)}
-                    placeholder="Opcional (para CRM / Fidelización)"
+                    placeholder="Celular o @instagram (Fidelización)"
                     className="w-full p-2.5 bg-warm-50 border border-warm-200 rounded-xl text-xs font-mono font-medium text-warm-900"
                   />
                 </div>
@@ -881,14 +927,27 @@ export default function CatalogView() {
                 </div>
 
                 {deliveryType === "pickup" ? (
-                  <div className="p-3 bg-purple-50 rounded-xl border border-purple-200 text-xs flex items-center gap-2.5 text-purple-900 font-semibold">
-                    <Store className="h-4 w-4 text-purple-700 shrink-0" />
-                    <div>
-                      <p className="font-bold text-purple-950">Modalidad: Recoger en Tienda (Pick-up)</p>
-                      <p className="text-[11px] text-purple-700 font-normal mt-0.5">
-                        Costo de envío en 0 Bs. El pedido quedará agendado para entrega en mostrador.
-                      </p>
+                  <div className="p-3 bg-purple-50 rounded-xl border border-purple-200 text-xs flex items-center justify-between gap-2.5 text-purple-900 font-semibold flex-wrap">
+                    <div className="flex items-center gap-2.5">
+                      <Store className="h-4 w-4 text-purple-700 shrink-0" />
+                      <div>
+                        <p className="font-bold text-purple-950">Modalidad: Recoger en Tienda (Pick-up)</p>
+                        <p className="text-[11px] text-purple-700 font-normal mt-0.5">
+                          Costo de envío en 0 Bs. El pedido quedará agendado para entrega en mostrador.
+                        </p>
+                      </div>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setThermalPreviewMode("internal");
+                        setThermalPreviewOpen(true);
+                      }}
+                      className="px-3 py-1.5 bg-white hover:bg-purple-100 text-purple-900 border border-purple-300 rounded-lg text-[11px] font-bold inline-flex items-center gap-1"
+                    >
+                      <FileText className="h-3.5 w-3.5 text-purple-700" />
+                      <span>Ficha Interna Taller</span>
+                    </button>
                   </div>
                 ) : (
                   <div className="space-y-3 pt-1 border-t border-warm-200">
@@ -959,7 +1018,7 @@ export default function CatalogView() {
                         <span className="text-[11px] font-bold text-emerald-900">
                           Despacho Central de Móviles / Conductor
                         </span>
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <button
                             type="button"
                             onClick={handleCopyWhatsApp}
@@ -970,11 +1029,25 @@ export default function CatalogView() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => setThermalPreviewOpen(true)}
+                            onClick={() => {
+                              setThermalPreviewMode("driver");
+                              setThermalPreviewOpen(true);
+                            }}
                             className="px-3 py-1 bg-terracotta-600 hover:bg-terracotta-700 text-white rounded-lg text-[11px] font-bold flex items-center gap-1 transition-all"
                           >
                             <Printer className="h-3.5 w-3.5" />
-                            <span>Imprimir Ticket Delivery</span>
+                            <span>Ticket Móvil / Taxi</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setThermalPreviewMode("internal");
+                              setThermalPreviewOpen(true);
+                            }}
+                            className="px-2.5 py-1 bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-all"
+                          >
+                            <FileText className="h-3.5 w-3.5" />
+                            <span>Ficha Interna</span>
                           </button>
                         </div>
                       </div>
@@ -1066,6 +1139,7 @@ export default function CatalogView() {
       <DeliveryTicketModal
         isOpen={thermalPreviewOpen}
         onClose={() => setThermalPreviewOpen(false)}
+        initialMode={thermalPreviewMode}
         order={{
           clientName: customerName.trim() || "Cliente Mostrador",
           clientPhone: customerPhone.trim() || null,
@@ -1077,7 +1151,9 @@ export default function CatalogView() {
           deliveryDate,
           deliveryTime: deliveryTime.trim() || "Por coordinar",
           arrangementName: cart.map((c) => `${c.qty}x ${c.name}`).join(" + ") || "Arreglo Floral",
+          salePrice: cartTotal,
           deliveryFee: deliveryType === "pickup" ? 0 : numDeliveryFee,
+          total: grandTotal,
           dedicationMessage: dedicationMessage.trim(),
           paymentMethod,
         }}

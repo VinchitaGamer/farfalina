@@ -14,12 +14,15 @@ import {
   Check,
   Phone,
   Printer,
+  FileText,
 } from "lucide-react";
 import { createUnifiedTicketAction } from "@/app/actions/logistics";
+import { searchCRMClientsAction } from "@/app/actions/crm";
 import { formatCurrency, getBoliviaDateStr } from "@/lib/utils";
+import { formatCRMContactDisplay } from "@/lib/crm-utils";
 import { buildDeliveryWhatsAppMessage } from "@/lib/delivery-whatsapp";
 import { toast } from "@/components/ui/toast";
-import DeliveryTicketModal from "./delivery-ticket-modal";
+import DeliveryTicketModal, { ThermalTicketMode } from "./delivery-ticket-modal";
 
 type ChatMessageData = {
   id?: string;
@@ -93,6 +96,9 @@ export default function ChatOrderDrawer({
   const [loading, setLoading] = useState(false);
   const [copiedWhatsapp, setCopiedWhatsapp] = useState(false);
   const [thermalTicketOpen, setThermalTicketOpen] = useState(false);
+  const [thermalTicketMode, setThermalTicketMode] = useState<ThermalTicketMode>("driver");
+  const [crmSuggestions, setCrmSuggestions] = useState<Array<{ id: string; name: string; phone: string; loyaltyTier?: string; purchaseCount?: number }>>([]);
+  const [showCrmSuggestions, setShowCrmSuggestions] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -282,23 +288,63 @@ export default function ChatOrderDrawer({
                 </span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div className="space-y-0.5">
+                <div className="space-y-0.5 relative">
                   <label className="text-[10px] font-bold text-warm-700 block">Nombre del Cliente</label>
                   <input
                     type="text"
                     value={buyerName}
-                    onChange={(e) => setBuyerName(e.target.value)}
-                    placeholder="Opcional (ej: Cliente Mostrador)"
+                    onChange={async (e) => {
+                      const val = e.target.value;
+                      setBuyerName(val);
+                      if (val.trim().length >= 2) {
+                        const res = await searchCRMClientsAction(val.trim(), "farfalina");
+                        if (res.success && Array.isArray(res.data)) {
+                          setCrmSuggestions(res.data as Array<{ id: string; name: string; phone: string; loyaltyTier?: string; purchaseCount?: number }>);
+                          setShowCrmSuggestions(res.data.length > 0);
+                        }
+                      } else {
+                        setCrmSuggestions([]);
+                        setShowCrmSuggestions(false);
+                      }
+                    }}
+                    onFocus={() => {
+                      if (crmSuggestions.length > 0) setShowCrmSuggestions(true);
+                    }}
+                    placeholder="Nombre (o busca cliente frecuente)"
                     className="w-full p-2 bg-white border border-warm-200 rounded-lg text-xs font-medium text-warm-900 focus:outline-none focus:border-terracotta-500"
                   />
+                  {showCrmSuggestions && crmSuggestions.length > 0 && (
+                    <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-white border border-warm-200 rounded-xl shadow-xl overflow-hidden max-h-40 overflow-y-auto divide-y divide-warm-100">
+                      {crmSuggestions.map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => {
+                            setBuyerName(c.name);
+                            setBuyerPhone(c.phone.startsWith("S/T:") ? "" : formatCRMContactDisplay(c.phone));
+                            setShowCrmSuggestions(false);
+                          }}
+                          className="w-full text-left p-2 hover:bg-terracotta-50 flex items-center justify-between text-xs"
+                        >
+                          <div>
+                            <p className="font-bold text-warm-900">{c.name}</p>
+                            <p className="text-[10px] text-warm-500 font-mono">{formatCRMContactDisplay(c.phone)}</p>
+                          </div>
+                          <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-amberGold-100 text-amberGold-800">
+                            {c.loyaltyTier || "Bronce"} · {c.purchaseCount || 0}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 <div className="space-y-0.5">
-                  <label className="text-[10px] font-bold text-warm-700 block">Teléfono / WhatsApp del Cliente</label>
+                  <label className="text-[10px] font-bold text-warm-700 block">Teléfono / Red Social</label>
                   <input
                     type="text"
                     value={buyerPhone}
                     onChange={(e) => setBuyerPhone(e.target.value)}
-                    placeholder="Opcional"
+                    placeholder="Celular o @instagram (opcional)"
                     className="w-full p-2 bg-white border border-warm-200 rounded-lg text-xs font-medium text-warm-900 font-mono focus:outline-none focus:border-terracotta-500"
                   />
                 </div>
@@ -410,7 +456,24 @@ export default function ChatOrderDrawer({
                 ))}
               </div>
 
-              {deliveryType === "delivery" && (
+              {deliveryType === "pickup" ? (
+                <div className="p-2.5 bg-purple-50 rounded-xl border border-purple-200 flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-[11px] font-bold text-purple-900">
+                    Modalidad: Recoger en Tienda (0 Bs delivery)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setThermalTicketMode("internal");
+                      setThermalTicketOpen(true);
+                    }}
+                    className="px-2.5 py-1 bg-white hover:bg-purple-100 text-purple-900 border border-purple-300 rounded-lg text-[10px] font-bold inline-flex items-center gap-1"
+                  >
+                    <FileText className="h-3 w-3 text-purple-700" />
+                    <span>Ficha Interna Taller</span>
+                  </button>
+                </div>
+              ) : (
                 <div className="space-y-2.5 pt-1 border-t border-warm-200">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div className="space-y-0.5">
@@ -467,7 +530,7 @@ export default function ChatOrderDrawer({
                       <span className="text-[10px] font-bold text-emerald-900">
                         Resumen listo para Central de Móviles / Conductor
                       </span>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         <button
                           type="button"
                           onClick={handleCopyWhatsApp}
@@ -478,11 +541,25 @@ export default function ChatOrderDrawer({
                         </button>
                         <button
                           type="button"
-                          onClick={() => setThermalTicketOpen(true)}
+                          onClick={() => {
+                            setThermalTicketMode("driver");
+                            setThermalTicketOpen(true);
+                          }}
                           className="px-2.5 py-1 bg-terracotta-600 hover:bg-terracotta-700 text-white rounded-lg text-[10px] font-bold flex items-center gap-1"
                         >
                           <Printer className="h-3 w-3" />
-                          <span>Imprimir Ticket Delivery</span>
+                          <span>Ticket Móvil</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setThermalTicketMode("internal");
+                            setThermalTicketOpen(true);
+                          }}
+                          className="px-2.5 py-1 bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 rounded-lg text-[10px] font-bold flex items-center gap-1"
+                        >
+                          <FileText className="h-3 w-3" />
+                          <span>Ficha Interna</span>
                         </button>
                       </div>
                     </div>
@@ -560,6 +637,7 @@ export default function ChatOrderDrawer({
       <DeliveryTicketModal
         isOpen={thermalTicketOpen}
         onClose={() => setThermalTicketOpen(false)}
+        initialMode={thermalTicketMode}
         order={{
           clientName: buyerName.trim() || "Cliente Mostrador",
           clientPhone: buyerPhone.trim() || null,
@@ -571,7 +649,9 @@ export default function ChatOrderDrawer({
           deliveryDate,
           deliveryTime: deliveryTime.trim() || "Por coordinar",
           arrangementName: arrangementName.trim() || "Arreglo Floral",
+          salePrice: numSalePrice,
           deliveryFee: deliveryType === "pickup" ? 0 : numDeliveryFee,
+          total: grandTotal,
           dedicationMessage: dedicationMessage.trim(),
           paymentMethod,
         }}

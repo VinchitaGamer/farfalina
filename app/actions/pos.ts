@@ -3,7 +3,13 @@
 import { prisma } from "@/lib/db";
 import { z } from "zod";
 import { ActionResponse } from "@/types/action-response";
-import { calculateLoyaltyTier, sanitizeClientPhoneAndName, buildPhoneLookupCandidates } from "@/lib/crm-utils";
+import {
+  calculateLoyaltyTier,
+  sanitizeClientPhoneAndName,
+  buildPhoneLookupCandidates,
+  isGenericWalkInName,
+  buildFallbackCRMContactKey,
+} from "@/lib/crm-utils";
 import { getBoliviaDateStr } from "@/lib/utils";
 
 const ProcessSaleSchema = z.object({
@@ -127,26 +133,54 @@ export async function processPOSSaleAction(rawInput: ProcessSaleInput): Promise<
       }
 
       // 4. Auto-update or create CRMClient isolated to Farfalina environment
+      // Soporta teléfono numérico (>=6 dígitos), red social (ej. "instagram") o cliente identificado solo por nombre
       const sanitized = sanitizeClientPhoneAndName(customerPhone || "", customerName?.trim() || "Cliente POS");
       const cleanPhone = sanitized.phone;
       const cleanClientName = sanitized.name;
+      const hasValidPhone = Boolean(cleanPhone && cleanPhone.length >= 6);
+      const hasRealName = !isGenericWalkInName(cleanClientName);
 
-      if (cleanPhone && cleanPhone.length >= 6) {
-        const phoneCandidates = buildPhoneLookupCandidates(cleanPhone);
-        const existingClient = await tx.cRMClient.findFirst({
-          where: {
-            environment: "farfalina",
-            phone: { in: phoneCandidates },
-          },
-        });
+      if (hasValidPhone || hasRealName) {
+        let existingClient = null;
+        if (hasValidPhone) {
+          const phoneCandidates = buildPhoneLookupCandidates(cleanPhone);
+          existingClient = await tx.cRMClient.findFirst({
+            where: {
+              environment: "farfalina",
+              phone: { in: phoneCandidates },
+            },
+          });
+          // Si antes se registró sin teléfono con el mismo nombre exacto, unificar y asignarle su teléfono real
+          if (!existingClient && hasRealName) {
+            const byName = await tx.cRMClient.findFirst({
+              where: {
+                environment: "farfalina",
+                name: { equals: cleanClientName, mode: "insensitive" },
+                OR: [{ phone: { startsWith: "S/T:" } }, { phone: { startsWith: "RED:" } }],
+              },
+            });
+            if (byName) existingClient = byName;
+          }
+        } else {
+          existingClient = await tx.cRMClient.findFirst({
+            where: {
+              environment: "farfalina",
+              name: { equals: cleanClientName, mode: "insensitive" },
+            },
+          });
+        }
 
         if (existingClient) {
           const newCount = existingClient.purchaseCount + 1;
           const tier = calculateLoyaltyTier(newCount);
+          const shouldUpgradePhone =
+            hasValidPhone && (existingClient.phone.startsWith("S/T:") || existingClient.phone.startsWith("RED:"));
           await tx.cRMClient.update({
             where: { id: existingClient.id },
             data: {
-              name: (existingClient.name.includes("Cliente") && cleanClientName !== "Cliente POS") ? cleanClientName : existingClient.name,
+              name:
+                existingClient.name.includes("Cliente") && hasRealName ? cleanClientName : existingClient.name,
+              ...(shouldUpgradePhone ? { phone: cleanPhone } : {}),
               purchaseCount: { increment: 1 },
               totalSpent: { increment: totalAmount },
               loyaltyTier: tier,
@@ -154,10 +188,11 @@ export async function processPOSSaleAction(rawInput: ProcessSaleInput): Promise<
             },
           });
         } else {
+          const fallbackContact = buildFallbackCRMContactKey(customerPhone, cleanClientName);
           await tx.cRMClient.create({
             data: {
               name: cleanClientName,
-              phone: cleanPhone,
+              phone: hasValidPhone ? cleanPhone : fallbackContact,
               environment: "farfalina",
               purchaseCount: 1,
               totalSpent: totalAmount,

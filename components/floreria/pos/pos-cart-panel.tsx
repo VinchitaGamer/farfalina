@@ -14,6 +14,7 @@ import {
   X
 } from "lucide-react";
 import { formatCurrency } from "@/lib/utils";
+import { formatCRMContactDisplay } from "@/lib/crm-utils";
 import { toast } from "@/components/ui/toast";
 import { processPOSSaleAction } from "@/app/actions/pos";
 import { searchCRMClientsAction } from "@/app/actions/crm";
@@ -114,9 +115,10 @@ export default function PosCartPanel({
 
   const selectClientSuggestion = (client: any) => {
     setCustomerName(client.name);
-    setCustomerPhone(client.phone);
+    const cleanContact = client.phone?.startsWith("S/T:") ? "" : formatCRMContactDisplay(client.phone);
+    setCustomerPhone(cleanContact);
     setShowSuggestions(false);
-    toast.success(`Cliente seleccionado: ${client.name} (${client.phone})`);
+    toast.success(`Cliente seleccionado: ${client.name}`);
   };
 
   const updateQty = (id: string, delta: number) => {
@@ -409,7 +411,7 @@ export default function PosCartPanel({
                     >
                       <div>
                         <p className="font-bold text-xs text-warm-900 group-hover:text-terracotta-800">{c.name}</p>
-                        <p className="text-[10px] text-warm-500 font-mono">{c.phone}</p>
+                        <p className="text-[10px] text-warm-500 font-mono">{formatCRMContactDisplay(c.phone)}</p>
                       </div>
                       <div className="text-right">
                         <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-amberGold-100 text-amberGold-800 border border-amberGold-200">

@@ -26,7 +26,8 @@ import {
   ExternalLink,
   Archive,
   ArchiveRestore,
-  Receipt
+  Receipt,
+  FileText
 } from "lucide-react";
 import { getOrdersAction, updateOrderStatusAction, deleteOrderAction, toggleArchiveOrdersAction } from "@/app/actions/logistics";
 import {
@@ -40,7 +41,7 @@ import { buildDeliveryWhatsAppMessage } from "@/lib/delivery-whatsapp";
 import { toast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import EditOrderModal from "./edit-order-modal";
-import DeliveryTicketModal from "./delivery-ticket-modal";
+import DeliveryTicketModal, { ThermalTicketMode } from "./delivery-ticket-modal";
 
 interface OrderDeliveryItem {
   id: string;
@@ -94,6 +95,7 @@ export default function OrdersView() {
   const [selectedOrder, setSelectedOrder] = useState<OrderDeliveryItem | null>(null);
   const [editingOrder, setEditingOrder] = useState<OrderDeliveryItem | null>(null);
   const [thermalOrder, setThermalOrder] = useState<OrderDeliveryItem | null>(null);
+  const [thermalMode, setThermalMode] = useState<ThermalTicketMode>("driver");
   const [mobileKanbanStage, setMobileKanbanStage] = useState<"En preparación" | "En camino" | "Entregado">("En preparación");
   const [entregadoFilter, setEntregadoFilter] = useState<"7d" | "30d" | "all" | "archived">("30d");
 
@@ -762,7 +764,7 @@ export default function OrdersView() {
 
                           {/* Actions with >= 44x44px touch targets */}
                           <div className="pt-2 border-t border-warm-100 flex flex-col gap-2">
-                            <div className="grid grid-cols-3 gap-1.5">
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                               <button
                                 type="button"
                                 onClick={() => handleCopyDelivery(order)}
@@ -774,12 +776,27 @@ export default function OrdersView() {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => setThermalOrder(order)}
+                                onClick={() => {
+                                  setThermalMode("driver");
+                                  setThermalOrder(order);
+                                }}
                                 className="min-h-[40px] py-1.5 px-2 bg-warm-100 hover:bg-warm-200 text-warm-900 rounded-xl text-[11px] font-bold transition-all flex items-center justify-center gap-1 border border-warm-300 active:scale-95 touch-manipulation"
-                                title="Imprimir Ticket Térmico de Delivery para conductor"
+                                title="Imprimir Ticket Térmico para el Móvil / Radiotaxi"
                               >
-                                <Receipt className="h-3.5 w-3.5 text-terracotta-600 shrink-0" />
-                                <span className="truncate">Ticket</span>
+                                <Truck className="h-3.5 w-3.5 text-terracotta-600 shrink-0" />
+                                <span className="truncate">Móvil</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setThermalMode("internal");
+                                  setThermalOrder(order);
+                                }}
+                                className="min-h-[40px] py-1.5 px-2 bg-amber-50 hover:bg-amber-100 text-amber-900 rounded-xl text-[11px] font-bold transition-all flex items-center justify-center gap-1 border border-amber-200 active:scale-95 touch-manipulation"
+                                title="Imprimir Ficha Interna de Taller (respaldo físico)"
+                              >
+                                <FileText className="h-3.5 w-3.5 text-amber-700 shrink-0" />
+                                <span className="truncate">Ficha</span>
                               </button>
                               <button
                                 onClick={() =>
@@ -1013,6 +1030,32 @@ export default function OrdersView() {
                       </button>
 
                       <button
+                        type="button"
+                        onClick={() => {
+                          setThermalMode("driver");
+                          setThermalOrder(ord);
+                        }}
+                        className="min-h-[44px] px-3 py-2 bg-warm-100 hover:bg-warm-200 text-warm-900 rounded-xl text-xs font-bold border border-warm-300 transition-all flex items-center gap-1.5 active:scale-95 touch-manipulation"
+                        title="Imprimir Ticket para Móvil / Radiotaxi"
+                      >
+                        <Truck className="h-4 w-4 text-terracotta-600" />
+                        <span>Ticket Móvil</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setThermalMode("internal");
+                          setThermalOrder(ord);
+                        }}
+                        className="min-h-[44px] px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-900 rounded-xl text-xs font-bold border border-amber-200 transition-all flex items-center gap-1.5 active:scale-95 touch-manipulation"
+                        title="Imprimir Ficha Interna de Taller"
+                      >
+                        <FileText className="h-4 w-4 text-amber-700" />
+                        <span>Ficha</span>
+                      </button>
+
+                      <button
                         onClick={() =>
                           openCardPrinter({
                             client: ord.clientName,
@@ -1133,12 +1176,26 @@ export default function OrdersView() {
                 </div>
               </div>
 
-              <button
-                onClick={() => setSelectedOrder(null)}
-                className="p-1.5 text-warm-400 hover:text-warm-700 rounded-full hover:bg-warm-100 transition-colors"
-              >
-                <ChevronRight className="h-6 w-6 rotate-90" />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setThermalMode("internal");
+                    setThermalOrder(selectedOrder);
+                  }}
+                  className="px-3 py-1.5 bg-terracotta-600 hover:bg-terracotta-700 text-white rounded-xl text-xs font-bold shadow-warm transition-all inline-flex items-center gap-1.5"
+                  title="Imprimir Ficha Interna del Pedido en impresora térmica (para taller)"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  <span>Imprimir Ticket Interno</span>
+                </button>
+                <button
+                  onClick={() => setSelectedOrder(null)}
+                  className="p-1.5 text-warm-400 hover:text-warm-700 rounded-full hover:bg-warm-100 transition-colors"
+                >
+                  <ChevronRight className="h-6 w-6 rotate-90" />
+                </button>
+              </div>
             </div>
 
             {/* Quick Status Buttons */}
@@ -1353,12 +1410,27 @@ export default function OrdersView() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setThermalOrder(selectedOrder)}
-                  className="px-3.5 py-2 bg-warm-100 hover:bg-warm-200 text-warm-900 rounded-xl text-xs font-bold border border-warm-300 transition-all flex items-center gap-1.5"
-                  title="Imprimir Ticket Térmico de Delivery"
+                  onClick={() => {
+                    setThermalMode("driver");
+                    setThermalOrder(selectedOrder);
+                  }}
+                  className="px-3 py-2 bg-warm-100 hover:bg-warm-200 text-warm-900 rounded-xl text-xs font-bold border border-warm-300 transition-all flex items-center gap-1.5"
+                  title="Imprimir Ticket Térmico para el Móvil / Radiotaxi"
                 >
-                  <Receipt className="h-3.5 w-3.5 text-terracotta-600" />
-                  <span>Imprimir Ticket Delivery</span>
+                  <Truck className="h-3.5 w-3.5 text-terracotta-600" />
+                  <span>Ticket Móvil</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setThermalMode("internal");
+                    setThermalOrder(selectedOrder);
+                  }}
+                  className="px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-900 rounded-xl text-xs font-bold border border-amber-300 transition-all flex items-center gap-1.5"
+                  title="Imprimir Ficha Interna Completa para Taller"
+                >
+                  <FileText className="h-3.5 w-3.5 text-amber-700" />
+                  <span>Ficha Interna</span>
                 </button>
               </div>
 
@@ -1394,11 +1466,12 @@ export default function OrdersView() {
         onSaved={loadOrders}
       />
 
-      {/* THERMAL DELIVERY TICKET MODAL */}
+      {/* THERMAL DELIVERY / INTERNAL TICKET MODAL */}
       <DeliveryTicketModal
         isOpen={thermalOrder !== null}
         onClose={() => setThermalOrder(null)}
         order={thermalOrder}
+        initialMode={thermalMode}
       />
     </div>
   );
