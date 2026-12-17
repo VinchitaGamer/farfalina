@@ -11,6 +11,7 @@ import {
   buildFallbackCRMContactKey,
 } from "@/lib/crm-utils";
 import { getBoliviaDateStr } from "@/lib/utils";
+import { invalidateServerCache } from "@/lib/server-cache";
 
 const ProcessSaleSchema = z.object({
   customerName: z.string().optional(),
@@ -206,6 +207,7 @@ export async function processPOSSaleAction(rawInput: ProcessSaleInput): Promise<
       return ticket;
     });
 
+    invalidateServerCache("raw-ingredients", "arrangements");
     return {
       success: true,
       data: result,
@@ -280,6 +282,7 @@ export async function recordMermaAction(rawInput: RecordMermaInput): Promise<Act
       return log;
     });
 
+    invalidateServerCache("raw-ingredients", "arrangements");
     return {
       success: true,
       data: result,

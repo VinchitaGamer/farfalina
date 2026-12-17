@@ -3,6 +3,7 @@
 import { prisma } from "@/lib/db";
 import { z } from "zod";
 import { ActionResponse } from "@/types/action-response";
+import { invalidateServerCache } from "@/lib/server-cache";
 import {
   calculateLoyaltyTier,
   sanitizeClientPhoneAndName,
@@ -319,6 +320,7 @@ export async function createUnifiedTicketAction(rawInput: CreateOrderInput): Pro
       return { order, ticket };
     });
 
+    invalidateServerCache("raw-ingredients", "arrangements");
     return {
       success: true,
       data: result,

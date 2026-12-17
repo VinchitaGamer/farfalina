@@ -29,7 +29,7 @@ import RentalContractModal, { RentalContractBooking } from "./rental-contract-mo
 import { formatCurrency, getBoliviaDateStr } from "@/lib/utils";
 import { toast } from "@/components/ui/toast";
 
-interface DressItem {
+export interface DressItem {
   id: string;
   name: string;
   brand: string;
@@ -47,7 +47,19 @@ interface DressItem {
   timesUsed: number;
 }
 
-export default function CatalogView() {
+export interface CarissmaInitialConfig {
+  defaultRentalDays?: number;
+  decayRatePerUsage?: number;
+  minPriceFloorPercent?: number;
+}
+
+export default function CatalogView({
+  initialDresses,
+  initialConfig,
+}: {
+  initialDresses?: DressItem[];
+  initialConfig?: CarissmaInitialConfig;
+} = {}) {
   const confirm = useConfirm();
 
   const [selectedCategory, setSelectedCategory] = useState<string>("Todos");
@@ -58,8 +70,8 @@ export default function CatalogView() {
   const DRESS_CATEGORIES = ["Todos", "Gala", "Novia", "Quinceañera", "Coctel", "Graduación", "Fiesta"];
   const SIZES = ["Todos", "XS", "S", "M", "L", "XL"];
 
-  const [dresses, setDresses] = useState<DressItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [dresses, setDresses] = useState<DressItem[]>(initialDresses ?? []);
+  const [loading, setLoading] = useState(!initialDresses);
 
   // Modals
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
@@ -91,10 +103,10 @@ export default function CatalogView() {
   const [address, setAddress] = useState("");
   const [startDate, setStartDate] = useState(() => getBoliviaDateStr());
   const [endDate, setEndDate] = useState(() =>
-    getBoliviaDateStr(new Date(Date.now() + 3 * 24 * 60 * 60 * 1000))
+    getBoliviaDateStr(new Date(Date.now() + (initialConfig?.defaultRentalDays ?? 3) * 24 * 60 * 60 * 1000))
   );
-  const [decayRate, setDecayRate] = useState(5.0);
-  const [minFloorPercent, setMinFloorPercent] = useState(40.0);
+  const [decayRate, setDecayRate] = useState(initialConfig?.decayRatePerUsage ?? 5.0);
+  const [minFloorPercent, setMinFloorPercent] = useState(initialConfig?.minPriceFloorPercent ?? 40.0);
   const [paymentMethod, setPaymentMethod] = useState<"Efectivo" | "QR" | "Tarjeta">("Efectivo");
   const [notes, setNotes] = useState("");
   const [isProcessing, setIsProcessing] = useState(false);
@@ -112,7 +124,9 @@ export default function CatalogView() {
   const [newImageUrl, setNewImageUrl] = useState("");
 
   useEffect(() => {
-    loadCatalog();
+    if (!initialDresses) {
+      loadCatalog();
+    }
   }, []);
 
   const computeDepreciatedPrice = (basePrice: number, timesUsed: number) => {

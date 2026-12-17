@@ -201,14 +201,24 @@ export async function deletePOSTicketAction(id: string): Promise<ActionResponse>
 
 export async function getFinancialMetricsAction(): Promise<ActionResponse> {
   try {
-    // 1. Fetch all POS Tickets and Logistics Orders
-    const [posTickets, orderDeliveries] = await Promise.all([
+    // 1. Fetch all POS Tickets, Orders, Expenses, Mermas and Shifts in a single parallel batch
+    const [posTickets, orderDeliveries, expenses, mermas, rawShifts] = await Promise.all([
       prisma.pOSTicket.findMany({
         include: { ticketItems: true },
         orderBy: { createdAt: "desc" },
       }),
       prisma.orderDelivery.findMany({
         include: { recipeItems: { include: { rawIngredient: true } } },
+        orderBy: { createdAt: "desc" },
+      }),
+      prisma.financialExpense.findMany({
+        orderBy: { expenseDate: "desc" },
+      }),
+      prisma.mermaLog.findMany({
+        include: { rawIngredient: true },
+        orderBy: { createdAt: "desc" },
+      }),
+      prisma.cashRegisterShift.findMany({
         orderBy: { createdAt: "desc" },
       }),
     ]);
@@ -237,17 +247,8 @@ export async function getFinancialMetricsAction(): Promise<ActionResponse> {
     const totalGrossCollected = totalPosSales + totalOrderProductSales + totalDeliveryFees;
     const totalIncome = totalPosSales + totalOrderProductSales;
 
-    // 2. Registered Expenses (Luz, Sueldos, Admin, Insumos/Proveedores, etc.)
-    const expenses = await prisma.financialExpense.findMany({
-      orderBy: { expenseDate: "desc" },
-    });
+    // 2. Registered Expenses & Merma Loss (already loaded in parallel)
     const totalExpensesCategory = expenses.reduce((acc: number, e: { amount: number }) => acc + e.amount, 0);
-
-    // 3. Merma Loss
-    const mermas = await prisma.mermaLog.findMany({
-      include: { rawIngredient: true },
-      orderBy: { createdAt: "desc" },
-    });
     const totalMermaCost = mermas.reduce(
       (acc, m) => acc + m.quantityLost * (m.rawIngredient?.costPerUnit || 0),
       0
@@ -257,9 +258,6 @@ export async function getFinancialMetricsAction(): Promise<ActionResponse> {
     const netProfit = totalIncome - totalExpenses;
 
     // 4. Cash Register Shifts History (with shift tickets attached for report printing)
-    const rawShifts = await prisma.cashRegisterShift.findMany({
-      orderBy: { createdAt: "desc" },
-    });
     const shifts = rawShifts.map((s) => {
       const endBound = s.closedAt ? new Date(s.closedAt) : new Date();
       const shiftTickets = posTickets.filter(

@@ -51,7 +51,7 @@ type ArrangementRecipeItem = {
   };
 };
 
-type ArrangementItem = {
+export type ArrangementItem = {
   id: string;
   name: string;
   category: string;
@@ -69,7 +69,7 @@ type CartEntry = {
   qty: number;
 };
 
-export default function CatalogView() {
+export default function CatalogView({ initialItems }: { initialItems?: ArrangementItem[] } = {}) {
   const [activeTab, setActiveTab] = useState<"catalog" | "seo" | "preview">("catalog");
   const [selectedCategory, setSelectedCategory] = useState<string>("Todos");
   const [cart, setCart] = useState<CartEntry[]>([]);
@@ -77,8 +77,8 @@ export default function CatalogView() {
   const DEFAULT_ARR_CATEGORIES = ["Rosas", "Girasoles", "Arreglos Mixtos", "Insumos & Jarrones"];
   const [customCategories, setCustomCategories] = useState<string[]>([]);
 
-  const [items, setItems] = useState<ArrangementItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [items, setItems] = useState<ArrangementItem[]>(initialItems ?? []);
+  const [loading, setLoading] = useState(!initialItems);
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
 
   const [editingArrangement, setEditingArrangement] = useState<ArrangementItem | null>(null);
@@ -108,7 +108,10 @@ export default function CatalogView() {
   const [copiedWhatsApp, setCopiedWhatsApp] = useState(false);
 
   useEffect(() => {
-    loadCatalog();
+    refreshCustomCategories();
+    if (!initialItems) {
+      loadCatalog();
+    }
   }, []);
 
   const refreshCustomCategories = () => {

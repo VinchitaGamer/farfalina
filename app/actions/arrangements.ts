@@ -5,6 +5,7 @@ import { z } from "zod";
 
 import { ActionResponse } from "@/types/action-response";
 import { getBoliviaDateStr, extractCalendarDateStr } from "@/lib/utils";
+import { withServerCache, invalidateServerCache } from "@/lib/server-cache";
 
 const ImageStringSchema = z
   .string()
@@ -40,16 +41,29 @@ export type CreateArrangementInput = z.input<typeof CreateArrangementSchema>;
 
 export async function getArrangementsAction(): Promise<ActionResponse> {
   try {
-    const arrangements = await prisma.arrangement.findMany({
-      include: {
-        recipeItems: {
-          include: {
-            rawIngredient: true,
+    const arrangements = await withServerCache("arrangements", 20_000, () =>
+      prisma.arrangement.findMany({
+        include: {
+          recipeItems: {
+            select: {
+              id: true,
+              rawIngredientId: true,
+              quantityNeeded: true,
+              rawIngredient: {
+                select: {
+                  name: true,
+                  type: true,
+                  available: true,
+                  unit: true,
+                  costPerUnit: true,
+                },
+              },
+            },
           },
         },
-      },
-      orderBy: { createdAt: "desc" },
-    });
+        orderBy: { createdAt: "desc" },
+      })
+    );
 
     return {
       success: true,
@@ -67,9 +81,11 @@ export async function getArrangementsAction(): Promise<ActionResponse> {
 
 export async function getRawIngredientsAction(): Promise<ActionResponse> {
   try {
-    const ingredients = await prisma.rawIngredient.findMany({
-      orderBy: { name: "asc" },
-    });
+    const ingredients = await withServerCache("raw-ingredients", 15_000, () =>
+      prisma.rawIngredient.findMany({
+        orderBy: { name: "asc" },
+      })
+    );
 
     return {
       success: true,
@@ -203,6 +219,7 @@ export async function createRawIngredientAction(
       return created;
     });
 
+    invalidateServerCache("raw-ingredients", "arrangements");
     return {
       success: true,
       data: newIngredient,
@@ -282,6 +299,7 @@ export async function updateRawIngredientAction(
       },
     });
 
+    invalidateServerCache("raw-ingredients", "arrangements");
     return {
       success: true,
       data: updated,
@@ -414,6 +432,7 @@ export async function restockRawIngredientAction(
       return ing;
     });
 
+    invalidateServerCache("raw-ingredients", "arrangements");
     return {
       success: true,
       data: updated,
@@ -445,6 +464,7 @@ export async function deleteRawIngredientAction(id: string): Promise<ActionRespo
       prisma.rawIngredient.delete({ where: { id } }),
     ]);
 
+    invalidateServerCache("raw-ingredients", "arrangements");
     return {
       success: true,
       data: { id },
@@ -839,6 +859,7 @@ export async function createArrangementAction(
       },
     });
 
+    invalidateServerCache("arrangements");
     return {
       success: true,
       data: newArrangement,
@@ -895,6 +916,7 @@ export async function processArrangementDeductionAction(
 
     const updatedIngredients = await prisma.rawIngredient.findMany();
 
+    invalidateServerCache("raw-ingredients", "arrangements");
     return {
       success: true,
       data: updatedIngredients,
@@ -981,6 +1003,7 @@ export async function updateArrangementAction(
       });
     });
 
+    invalidateServerCache("arrangements");
     return {
       success: true,
       data: updated,
@@ -1009,6 +1032,7 @@ export async function deleteArrangementAction(id: string): Promise<ActionRespons
       where: { id },
     });
 
+    invalidateServerCache("arrangements");
     return {
       success: true,
       data: { id },

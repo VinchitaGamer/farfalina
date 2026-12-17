@@ -132,8 +132,18 @@ export function serveMediaFileResponse(req: NextRequest, filePath: string): Resp
   const fileSize = stat.size;
   const ext = path.extname(filePath).toLowerCase();
   const contentType = MEDIA_MIME_TYPES[ext] || "application/octet-stream";
+  const etag = `W/"${fileSize.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`;
 
   const range = req.headers.get("range");
+  if (!range && req.headers.get("if-none-match") === etag) {
+    return new Response(null, {
+      status: 304,
+      headers: {
+        ETag: etag,
+        "Cache-Control": "public, max-age=31536000, immutable",
+      },
+    });
+  }
 
   // Handle HTTP 206 Partial Content Range requests (essential for audio notes and video seeking)
   if (range && range.startsWith("bytes=")) {
@@ -179,6 +189,7 @@ export function serveMediaFileResponse(req: NextRequest, filePath: string): Resp
       "Content-Type": contentType,
       "Content-Length": fileSize.toString(),
       "Accept-Ranges": "bytes",
+      ETag: etag,
       "Cache-Control": "public, max-age=31536000, immutable",
       "Access-Control-Allow-Origin": "*",
     },

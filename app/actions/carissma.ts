@@ -5,6 +5,7 @@ import { z } from "zod";
 import { ActionResponse } from "@/types/action-response";
 import { calculateLoyaltyTier, sanitizeClientPhoneAndName, buildPhoneLookupCandidates } from "@/lib/crm-utils";
 import { getBoliviaDateStr, extractCalendarDateStr } from "@/lib/utils";
+import { withServerCache, invalidateServerCache } from "@/lib/server-cache";
 
 // ==========================================
 // 1. ZOD SCHEMAS & TYPES
@@ -125,9 +126,11 @@ export type CreateCarissmaExpenseInput = z.infer<typeof CreateCarissmaExpenseSch
 
 export async function getDressesAction(): Promise<ActionResponse> {
   try {
-    const dresses = await prisma.dress.findMany({
-      orderBy: { createdAt: "desc" },
-    });
+    const dresses = await withServerCache("carissma-dresses", 20_000, () =>
+      prisma.dress.findMany({
+        orderBy: { createdAt: "desc" },
+      })
+    );
 
     return {
       success: true,
@@ -175,6 +178,7 @@ export async function createDressAction(rawInput: CreateDressInput): Promise<Act
       },
     });
 
+    invalidateServerCache("carissma-dresses");
     return {
       success: true,
       data: newDress,
@@ -207,6 +211,7 @@ export async function updateDressAction(rawInput: UpdateDressInput): Promise<Act
       data: dataToUpdate,
     });
 
+    invalidateServerCache("carissma-dresses");
     return {
       success: true,
       data: updated,
@@ -238,6 +243,7 @@ export async function deleteDressAction(id: string): Promise<ActionResponse> {
     }
 
     await prisma.dress.delete({ where: { id } });
+    invalidateServerCache("carissma-dresses");
 
     return { success: true, data: { id } };
   } catch (err) {
@@ -265,6 +271,7 @@ export async function updateDressStatusAction(
       },
     });
 
+    invalidateServerCache("carissma-dresses");
     return {
       success: true,
       data: updatedDress,
@@ -285,22 +292,25 @@ export async function updateDressStatusAction(
 
 export async function getCarissmaConfigAction(): Promise<ActionResponse> {
   try {
-    let config = await prisma.carissmaConfig.findUnique({
-      where: { id: "default" },
-    });
-
-    if (!config) {
-      config = await prisma.carissmaConfig.create({
-        data: {
-          id: "default",
-          defaultRentalDays: 3,
-          defaultGuaranteePercent: 30.0,
-          decayRatePerUsage: 5.0,
-          minPriceFloorPercent: 40.0,
-          lateFeePerDay: 50.0,
-        },
+    const config = await withServerCache("carissma-config", 60_000, async () => {
+      let cfg = await prisma.carissmaConfig.findUnique({
+        where: { id: "default" },
       });
-    }
+
+      if (!cfg) {
+        cfg = await prisma.carissmaConfig.create({
+          data: {
+            id: "default",
+            defaultRentalDays: 3,
+            defaultGuaranteePercent: 30.0,
+            decayRatePerUsage: 5.0,
+            minPriceFloorPercent: 40.0,
+            lateFeePerDay: 50.0,
+          },
+        });
+      }
+      return cfg;
+    });
 
     return {
       success: true,
@@ -345,6 +355,7 @@ export async function updateCarissmaConfigAction(rawInput: UpdateCarissmaConfigI
       },
     });
 
+    invalidateServerCache("carissma-config");
     return {
       success: true,
       data: updated,
@@ -554,6 +565,7 @@ export async function createRentalBookingAction(rawInput: CreateRentalBookingInp
       return booking;
     });
 
+    invalidateServerCache("carissma-dresses");
     return {
       success: true,
       data: result,
@@ -625,6 +637,7 @@ export async function updateRentalStatusAction(
       return b;
     });
 
+    invalidateServerCache("carissma-dresses");
     return { success: true, data: updated };
   } catch (err) {
     const errorMessage = err instanceof Error ? err.message : "Error al actualizar estado del alquiler";
@@ -739,6 +752,7 @@ export async function returnRentalDressAction(rawInput: ReturnRentalDressInput):
       return updatedBooking;
     });
 
+    invalidateServerCache("carissma-dresses");
     return {
       success: true,
       data: result,
@@ -880,6 +894,7 @@ export async function sellDressAction(rawInput: SellDressInput): Promise<ActionR
       return created;
     });
 
+    invalidateServerCache("carissma-dresses");
     return { success: true, data: saleRecord };
   } catch (err) {
     const errorMessage = err instanceof Error ? err.message : "Error al registrar la venta del vestido";
@@ -1021,6 +1036,7 @@ export async function deleteRentalBookingAction(id: string): Promise<ActionRespo
       }
     });
 
+    invalidateServerCache("carissma-dresses");
     return { success: true, data: { id } };
   } catch (err) {
     const errorMessage = err instanceof Error ? err.message : "Error al eliminar reserva";

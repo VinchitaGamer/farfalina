@@ -50,11 +50,14 @@ export default function TopHeader() {
         // Silencioso en cabecera
       }
     };
-    syncRegisterBadges();
+    const timer = setTimeout(() => {
+      syncRegisterBadges();
+    }, 500);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
-  }, [activeSystem, pathname, toggleRegister, setCarissmaRegisterOpen]);
+  }, [activeSystem, toggleRegister, setCarissmaRegisterOpen]);
 
   const isCurrentRegisterOpen = activeSystem === "floreria" ? registerOpen : carissmaRegisterOpen;
 

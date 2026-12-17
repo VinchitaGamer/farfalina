@@ -87,31 +87,32 @@ export async function getCRMDataAction(environment: "farfalina" | "carissma" = "
   try {
     const env = environment === "carissma" ? "carissma" : "farfalina";
 
-    const clients = await prisma.cRMClient.findMany({
-      where: { environment: env },
-      include: {
-        events: {
-          where: { environment: env },
+    const [clients, events, campaigns, existingLoyalty] = await Promise.all([
+      prisma.cRMClient.findMany({
+        where: { environment: env },
+        include: {
+          events: {
+            where: { environment: env },
+          },
+          campaigns: true,
         },
-        campaigns: true,
-      },
-      orderBy: { purchaseCount: "desc" },
-    });
+        orderBy: { purchaseCount: "desc" },
+      }),
+      prisma.cRMSpecialEvent.findMany({
+        where: { environment: env },
+        include: { client: true },
+        orderBy: { eventDate: "asc" },
+      }),
+      prisma.contentCampaign.findMany({
+        include: { client: true },
+        orderBy: { startDate: "asc" },
+      }),
+      prisma.loyaltyConfig.findUnique({
+        where: { id: "default" },
+      }),
+    ]);
 
-    const events = await prisma.cRMSpecialEvent.findMany({
-      where: { environment: env },
-      include: { client: true },
-      orderBy: { eventDate: "asc" },
-    });
-
-    const campaigns = await prisma.contentCampaign.findMany({
-      include: { client: true },
-      orderBy: { startDate: "asc" },
-    });
-
-    let loyaltyConfig = await prisma.loyaltyConfig.findUnique({
-      where: { id: "default" },
-    });
+    let loyaltyConfig = existingLoyalty;
 
     if (!loyaltyConfig) {
       loyaltyConfig = await prisma.loyaltyConfig.create({

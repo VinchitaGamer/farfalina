@@ -50,12 +50,26 @@ export default function NotificationCenter() {
   }, [activeSystem]);
 
   useEffect(() => {
-    loadNotifications();
-    const timer = setInterval(() => {
+    // Defer initial background fetch so primary page data always loads first without Server Action queue contention
+    const initialTimer = setTimeout(() => {
       loadNotifications();
-    }, 45000);
-    return () => clearInterval(timer);
+    }, 1200);
+    const timer = setInterval(() => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        loadNotifications();
+      }
+    }, 60000);
+    return () => {
+      clearTimeout(initialTimer);
+      clearInterval(timer);
+    };
   }, [loadNotifications]);
+
+  useEffect(() => {
+    if (notificationDrawerOpen) {
+      loadNotifications();
+    }
+  }, [notificationDrawerOpen, loadNotifications]);
 
   const activeNotifications = notifications.filter(
     (n) => !dismissedNotificationIds.includes(n.id)

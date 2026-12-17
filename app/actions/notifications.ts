@@ -34,17 +34,64 @@ export async function getSystemNotificationsAction(
     const envKey = system === "carissma" ? "carissma" : "farfalina";
 
     if (system === "carissma") {
-      // 1. Vestidos en lavandería o mantenimiento
-      const maintenanceDresses = await prisma.dress.findMany({
-        where: {
-          OR: [
-            { status: "En Lavandería" },
-            { condition: "Requiere Mantenimiento" },
-          ],
-        },
-        orderBy: { updatedAt: "desc" },
-        take: 10,
-      });
+      const [maintenanceDresses, activeBookings, openCarissmaShift, unreadThreads, upcomingEvents] =
+        await Promise.all([
+          prisma.dress.findMany({
+            where: {
+              OR: [{ status: "En Lavandería" }, { condition: "Requiere Mantenimiento" }],
+            },
+            select: {
+              id: true,
+              name: true,
+              size: true,
+              color: true,
+              status: true,
+              condition: true,
+              updatedAt: true,
+            },
+            orderBy: { updatedAt: "desc" },
+            take: 10,
+          }),
+          prisma.rentalBooking.findMany({
+            where: {
+              rentalStatus: {
+                in: ["Reservado", "En Prueba", "Entregado", "Devuelto / Revisión"],
+              },
+            },
+            select: {
+              id: true,
+              contractNumber: true,
+              dressName: true,
+              clientName: true,
+              rentalStatus: true,
+              rentalStartDate: true,
+              rentalEndDate: true,
+              createdAt: true,
+              updatedAt: true,
+            },
+            orderBy: { rentalEndDate: "asc" },
+          }),
+          prisma.carissmaCashShift.findFirst({
+            where: { status: "Open" },
+            orderBy: { createdAt: "desc" },
+          }),
+          prisma.chatThread.findMany({
+            where: { status: "Por Responder", environment: envKey },
+            take: 5,
+            orderBy: { updatedAt: "desc" },
+          }),
+          prisma.cRMSpecialEvent.findMany({
+            where: {
+              environment: envKey,
+              eventDate: {
+                gte: new Date(`${todayYmd}T00:00:00.000Z`),
+                lte: threeDaysLater,
+              },
+            },
+            include: { client: { select: { name: true } } },
+            take: 5,
+          }),
+        ]);
 
       for (const dress of maintenanceDresses) {
         const isMaint = dress.condition === "Requiere Mantenimiento";
@@ -61,17 +108,6 @@ export async function getSystemNotificationsAction(
           targetId: dress.id,
         });
       }
-
-      // 2. Rentas vencidas o programadas para hoy
-      const activeBookings = await prisma.rentalBooking.findMany({
-        where: {
-          rentalStatus: {
-            in: ["Reservado", "En Prueba", "Entregado", "Devuelto / Revisión"],
-          },
-        },
-        include: { dress: true },
-        orderBy: { rentalEndDate: "asc" },
-      });
 
       for (const booking of activeBookings) {
         const startYmd = extractCalendarDateStr(booking.rentalStartDate);
@@ -115,12 +151,6 @@ export async function getSystemNotificationsAction(
         }
       }
 
-      // 3. Turno de Caja Carissma extendido
-      const openCarissmaShift = await prisma.carissmaCashShift.findFirst({
-        where: { status: "Open" },
-        orderBy: { createdAt: "desc" },
-      });
-
       if (openCarissmaShift) {
         const hoursOpen = Math.floor((now.getTime() - new Date(openCarissmaShift.createdAt).getTime()) / (1000 * 3600));
         if (hoursOpen >= 8) {
@@ -137,11 +167,68 @@ export async function getSystemNotificationsAction(
           });
         }
       }
+
+      for (const thread of unreadThreads) {
+        notifications.push({
+          id: `chat-pending-${thread.id}`,
+          category: "omnichannel",
+          severity: "info",
+          title: `Mensaje por Responder: ${thread.clientName}`,
+          message: `Canal ${thread.channel}: "${thread.lastMessage.slice(0, 50)}${thread.lastMessage.length > 50 ? "..." : ""}"`,
+          createdAt: thread.updatedAt ? thread.updatedAt.toISOString() : now.toISOString(),
+          targetView: "omnichannel",
+          targetId: thread.id,
+        });
+      }
+
+      for (const event of upcomingEvents) {
+        notifications.push({
+          id: `crm-event-${event.id}`,
+          category: "crm",
+          severity: "info",
+          title: `Evento Especial: ${event.title}`,
+          message: `Cliente: ${event.client?.name || "Registrado"} - ${event.eventType} el ${formatDateBolivia(event.eventDate)}`,
+          createdAt: now.toISOString(),
+          targetView: "crm",
+          targetId: event.id,
+        });
+      }
     } else {
-      // 1. Fetch Raw Ingredients for Stock & Expiry Alerts
-      const ingredients = await prisma.rawIngredient.findMany({
-        orderBy: { name: "asc" },
-      });
+      const [ingredients, pendingOrders, openShift, unreadThreads, upcomingEvents] = await Promise.all([
+        prisma.rawIngredient.findMany({
+          orderBy: { name: "asc" },
+        }),
+        prisma.orderDelivery.findMany({
+          where: {
+            deliveryDate: {
+              gte: new Date(`${todayYmd}T00:00:00.000Z`),
+              lte: todayEnd,
+            },
+            status: { not: "Entregado" },
+          },
+          orderBy: { deliveryTime: "asc" },
+        }),
+        prisma.cashRegisterShift.findFirst({
+          where: { status: "Open" },
+          orderBy: { createdAt: "desc" },
+        }),
+        prisma.chatThread.findMany({
+          where: { status: "Por Responder", environment: envKey },
+          take: 5,
+          orderBy: { updatedAt: "desc" },
+        }),
+        prisma.cRMSpecialEvent.findMany({
+          where: {
+            environment: envKey,
+            eventDate: {
+              gte: new Date(`${todayYmd}T00:00:00.000Z`),
+              lte: threeDaysLater,
+            },
+          },
+          include: { client: { select: { name: true } } },
+          take: 5,
+        }),
+      ]);
 
       for (const ing of ingredients) {
         if (ing.available <= 0) {
@@ -207,20 +294,6 @@ export async function getSystemNotificationsAction(
         }
       }
 
-      // 2. Fetch Orders for Today Delivery Alerts (Bolivia timezone)
-      const pendingOrders = await prisma.orderDelivery.findMany({
-        where: {
-          deliveryDate: {
-            gte: new Date(`${todayYmd}T00:00:00.000Z`),
-            lte: todayEnd,
-          },
-          status: {
-            not: "Entregado",
-          },
-        },
-        orderBy: { deliveryTime: "asc" },
-      });
-
       for (const order of pendingOrders) {
         if (extractCalendarDateStr(order.deliveryDate) !== todayYmd) continue;
         notifications.push({
@@ -235,12 +308,6 @@ export async function getSystemNotificationsAction(
           targetId: order.id,
         });
       }
-
-      // 3. Cash Register Shift Status
-      const openShift = await prisma.cashRegisterShift.findFirst({
-        where: { status: "Open" },
-        orderBy: { createdAt: "desc" },
-      });
 
       if (openShift) {
         const shiftCreated = new Date(openShift.createdAt);
@@ -260,54 +327,32 @@ export async function getSystemNotificationsAction(
           });
         }
       }
-    }
 
-    // 4. Omnichannel Pending Chats (Scoped by tenant environment)
-    const unreadThreads = await prisma.chatThread.findMany({
-      where: { status: "Por Responder", environment: envKey },
-      take: 5,
-      orderBy: { updatedAt: "desc" },
-    });
+      for (const thread of unreadThreads) {
+        notifications.push({
+          id: `chat-pending-${thread.id}`,
+          category: "omnichannel",
+          severity: "info",
+          title: `Mensaje por Responder: ${thread.clientName}`,
+          message: `Canal ${thread.channel}: "${thread.lastMessage.slice(0, 50)}${thread.lastMessage.length > 50 ? "..." : ""}"`,
+          createdAt: thread.updatedAt ? thread.updatedAt.toISOString() : now.toISOString(),
+          targetView: "omnichannel",
+          targetId: thread.id,
+        });
+      }
 
-    for (const thread of unreadThreads) {
-      notifications.push({
-        id: `chat-pending-${thread.id}`,
-        category: "omnichannel",
-        severity: "info",
-        title: `Mensaje por Responder: ${thread.clientName}`,
-        message: `Canal ${thread.channel}: "${thread.lastMessage.slice(0, 50)}${thread.lastMessage.length > 50 ? "..." : ""}"`,
-        createdAt: thread.updatedAt ? thread.updatedAt.toISOString() : now.toISOString(),
-        targetView: "omnichannel",
-        targetId: thread.id,
-      });
-    }
-
-    // 5. CRM Special Events (Within next 3 days, scoped by tenant environment)
-    const upcomingEvents = await prisma.cRMSpecialEvent.findMany({
-      where: {
-        environment: envKey,
-        eventDate: {
-          gte: new Date(`${todayYmd}T00:00:00.000Z`),
-          lte: threeDaysLater,
-        },
-      },
-      include: {
-        client: true,
-      },
-      take: 5,
-    });
-
-    for (const event of upcomingEvents) {
-      notifications.push({
-        id: `crm-event-${event.id}`,
-        category: "crm",
-        severity: "info",
-        title: `Evento Especial: ${event.title}`,
-        message: `Cliente: ${event.client?.name || "Registrado"} - ${event.eventType} el ${formatDateBolivia(event.eventDate)}`,
-        createdAt: now.toISOString(),
-        targetView: "crm",
-        targetId: event.id,
-      });
+      for (const event of upcomingEvents) {
+        notifications.push({
+          id: `crm-event-${event.id}`,
+          category: "crm",
+          severity: "info",
+          title: `Evento Especial: ${event.title}`,
+          message: `Cliente: ${event.client?.name || "Registrado"} - ${event.eventType} el ${formatDateBolivia(event.eventDate)}`,
+          createdAt: now.toISOString(),
+          targetView: "crm",
+          targetId: event.id,
+        });
+      }
     }
 
     return {
